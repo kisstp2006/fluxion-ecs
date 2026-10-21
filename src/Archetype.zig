@@ -31,7 +31,7 @@ ids: []component.Id,
 /// One column per id, in the same order.
 columns: []Column,
 /// Which entity is in each row.
-entities: std.ArrayListUnmanaged(Entity) = .empty,
+entities: std.ArrayList(Entity) = .empty,
 
 pub fn init(
     gpa: Allocator,
@@ -141,8 +141,8 @@ fn twoInfos() [2]component.Info {
     return .{ component.Info.of(Position), component.Info.of(Health) };
 }
 
-const position_id: component.Id = @enumFromInt(0);
-const health_id: component.Id = @enumFromInt(1);
+const position_id: component.Id = @fromBackingInt(0);
+const health_id: component.Id = @fromBackingInt(1);
 
 fn put(archetype: *Archetype, gpa: Allocator, entity: Entity, at: Position, hp: Health) !usize {
     try archetype.reserveOne(gpa);

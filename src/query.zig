@@ -40,6 +40,7 @@
 //! iterator is done is the usual shape.
 
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const Jobs = @import("fluxion_jobs").Jobs;
@@ -54,7 +55,7 @@ const Entity = World.Entity;
 /// `types` is a tuple of types: `Query(.{ Position, Velocity })`. Every entity
 /// that has all of them is visited, whatever else it also has.
 pub fn Query(comptime types: anytype) type {
-    const fields = @typeInfo(@TypeOf(types)).@"struct".fields;
+    const fields = fx_meta.structFields(@typeInfo(@TypeOf(types)).@"struct");
     comptime {
         if (fields.len == 0) {
             @compileError("fluxion-ecs: a query over nothing matches everything, which is what `World.archetypeSlice` is for");
@@ -242,7 +243,7 @@ pub fn Query(comptime types: anytype) type {
             // The chunks are kept because a job takes a pointer to one: the
             // payload a scheduler copies is small on purpose, and a `Chunk`
             // of several components would not fit in it.
-            var pieces: std.ArrayListUnmanaged(Chunk) = .empty;
+            var pieces: std.ArrayList(Chunk) = .empty;
             defer pieces.deinit(world.gpa);
 
             var it = try over(world);

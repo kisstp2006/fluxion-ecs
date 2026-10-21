@@ -31,6 +31,7 @@
 //! and locking is what an ECS is for avoiding. See `query`.
 
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const mem = @import("fluxion_mem");
@@ -47,12 +48,12 @@ pub const Record = entity_module.Record;
 gpa: Allocator,
 entities: entity_module.Table = .empty,
 /// One per component type, indexed by `component.Id`.
-infos: std.ArrayListUnmanaged(component.Info) = .empty,
+infos: std.ArrayList(component.Info) = .empty,
 /// The id a component type was given, by the address that identifies it.
 ids: std.AutoHashMapUnmanaged(component.Key, component.Id) = .empty,
 /// Every set of components any entity has had. Index zero is the empty set,
 /// where a freshly spawned entity lives.
-archetypes: std.ArrayListUnmanaged(Archetype) = .empty,
+archetypes: std.ArrayList(Archetype) = .empty,
 /// Which archetype holds a given set.
 by_signature: std.HashMapUnmanaged(
     []const component.Id,
@@ -105,7 +106,7 @@ pub fn idOf(self: *World, comptime T: type) Error!component.Id {
     errdefer _ = self.ids.remove(key);
 
     if (self.infos.items.len >= component.max_components) return error.TooManyComponents;
-    const id: component.Id = @enumFromInt(self.infos.items.len);
+    const id: component.Id = @fromBackingInt(@intCast(self.infos.items.len));
     try self.infos.append(self.gpa, .of(T));
     slot.value_ptr.* = id;
     return id;
@@ -154,7 +155,7 @@ pub fn spawn(self: *World) Error!Entity {
 /// one per component.
 pub fn spawnWith(self: *World, values: anytype) Error!Entity {
     const Values = @TypeOf(values);
-    const fields = @typeInfo(Values).@"struct".fields;
+    const fields = fx_meta.structFields(@typeInfo(Values).@"struct");
 
     var ids: [fields.len]component.Id = undefined;
     inline for (fields, 0..) |field, i| ids[i] = try self.idOf(field.type);

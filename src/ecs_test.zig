@@ -188,7 +188,7 @@ test "removing a row from the middle keeps everyone else findable" {
 
     // Take out every third, from the front, so rows keep moving under the
     // ones that are left.
-    var alive: std.ArrayListUnmanaged(Entity) = .empty;
+    var alive: std.ArrayList(Entity) = .empty;
     defer alive.deinit(gpa);
     for (made, 0..) |e, i| {
         if (i % 3 == 0) {
@@ -463,7 +463,7 @@ test "an entity a component points at is still the right entity afterwards" {
 
     // The captain is a different handle now, and every crew member points at
     // the new one - the same one as each other.
-    var captains: std.ArrayListUnmanaged(Entity) = .empty;
+    var captains: std.ArrayList(Entity) = .empty;
     defer captains.deinit(gpa);
     var nobody: usize = 0;
 
@@ -496,7 +496,7 @@ test "a file that is not a world, and one whose components have moved" {
     defer loaded.deinit();
 
     try testing.expectError(error.NotAWorld, save.decode(&loaded, "no", .{Position}));
-    try testing.expectError(error.NotAWorld, save.decode(&loaded, &[_]u8{0} ** 32, .{Position}));
+    try testing.expectError(error.NotAWorld, save.decode(&loaded, &@as([32]u8, @splat(0)), .{Position}));
 
     const bent = try gpa.dupe(u8, bytes);
     defer gpa.free(bent);
@@ -585,5 +585,5 @@ test "the world can say what it is holding" {
     var text: [128]u8 = undefined;
     var writer: std.Io.Writer = .fixed(&text);
     try writer.print("{f}", .{stats});
-    try testing.expect(std.mem.indexOf(u8, writer.buffered(), "100 entities") != null);
+    try testing.expect(std.mem.find(u8, writer.buffered(), "100 entities") != null);
 }

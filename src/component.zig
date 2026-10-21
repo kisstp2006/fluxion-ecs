@@ -23,6 +23,7 @@
 //! save is keyed on and the fingerprint only says whether the layout moved.
 
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 const Io = std.Io;
 
 const data = @import("fluxion_data");
@@ -39,7 +40,7 @@ pub const Id = enum(u16) {
     _,
 
     pub fn index(self: Id) usize {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 
@@ -157,7 +158,7 @@ pub fn remapEntities(comptime T: type, value: *T, map: *const Remap) void {
         return;
     }
     switch (@typeInfo(T)) {
-        .@"struct" => |info| inline for (info.fields) |field| {
+        .@"struct" => |info| inline for (fx_meta.structFields(info)) |field| {
             remapEntities(field.type, &@field(value, field.name), map);
         },
         .array => |info| for (value) |*item| remapEntities(info.child, item, map),
@@ -213,8 +214,8 @@ pub const Signature = struct {
         var high: usize = self.ids.len;
         while (low < high) {
             const middle = low + (high - low) / 2;
-            const at = @intFromEnum(self.ids[middle]);
-            const want = @intFromEnum(id);
+            const at = @backingInt(self.ids[middle]);
+            const want = @backingInt(id);
             if (at < want) {
                 low = middle + 1;
             } else if (at > want) {
@@ -245,14 +246,14 @@ pub const Signature = struct {
     pub fn hash(self: Signature) u64 {
         var h: u64 = 0xcbf29ce484222325;
         for (self.ids) |id| {
-            h ^= @intFromEnum(id);
+            h ^= @backingInt(id);
             h *%= 0x100000001b3;
         }
         return h;
     }
 
     pub fn lessThan(_: void, a: Id, b: Id) bool {
-        return @intFromEnum(a) < @intFromEnum(b);
+        return @backingInt(a) < @backingInt(b);
     }
 };
 
@@ -303,27 +304,27 @@ test "a component goes out and comes back the same" {
 }
 
 test "a signature is a sorted set, searched rather than scanned" {
-    const ids = [_]Id{ @enumFromInt(1), @enumFromInt(4), @enumFromInt(9) };
+    const ids = [_]Id{ @fromBackingInt(1), @fromBackingInt(4), @fromBackingInt(9) };
     const signature: Signature = .{ .ids = &ids };
 
-    try testing.expect(signature.contains(@enumFromInt(1)));
-    try testing.expect(signature.contains(@enumFromInt(9)));
-    try testing.expect(!signature.contains(@enumFromInt(0)));
-    try testing.expect(!signature.contains(@enumFromInt(5)));
-    try testing.expect(!signature.contains(@enumFromInt(10)));
+    try testing.expect(signature.contains(@fromBackingInt(1)));
+    try testing.expect(signature.contains(@fromBackingInt(9)));
+    try testing.expect(!signature.contains(@fromBackingInt(0)));
+    try testing.expect(!signature.contains(@fromBackingInt(5)));
+    try testing.expect(!signature.contains(@fromBackingInt(10)));
 
-    try testing.expectEqual(@as(?usize, 1), signature.indexOf(@enumFromInt(4)));
-    try testing.expectEqual(@as(?usize, null), signature.indexOf(@enumFromInt(2)));
+    try testing.expectEqual(@as(?usize, 1), signature.indexOf(@fromBackingInt(4)));
+    try testing.expectEqual(@as(?usize, null), signature.indexOf(@fromBackingInt(2)));
 
-    try testing.expect(signature.containsAll(&.{ @enumFromInt(1), @enumFromInt(9) }));
-    try testing.expect(!signature.containsAll(&.{ @enumFromInt(1), @enumFromInt(2) }));
+    try testing.expect(signature.containsAll(&.{ @fromBackingInt(1), @fromBackingInt(9) }));
+    try testing.expect(!signature.containsAll(&.{ @fromBackingInt(1), @fromBackingInt(2) }));
     try testing.expect(signature.containsAll(&.{}));
 }
 
 test "the same set has the same hash whatever else is true of it" {
-    const a = [_]Id{ @enumFromInt(1), @enumFromInt(4) };
-    const b = [_]Id{ @enumFromInt(1), @enumFromInt(4) };
-    const c = [_]Id{ @enumFromInt(4), @enumFromInt(1) };
+    const a = [_]Id{ @fromBackingInt(1), @fromBackingInt(4) };
+    const b = [_]Id{ @fromBackingInt(1), @fromBackingInt(4) };
+    const c = [_]Id{ @fromBackingInt(4), @fromBackingInt(1) };
 
     const sa: Signature = .{ .ids = &a };
     const sb: Signature = .{ .ids = &b };

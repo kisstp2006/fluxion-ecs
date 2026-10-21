@@ -48,6 +48,7 @@
 //! component with none costs nothing at all.
 
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -261,7 +262,7 @@ pub fn decode(world: *World, bytes: []const u8, comptime known: anytype) Error!v
 
 /// Find the component this build knows by that name, and check its shape.
 fn match(world: *World, name: []const u8, fingerprint: u64, comptime known: anytype) Error!Match {
-    const fields = @typeInfo(@TypeOf(known)).@"struct".fields;
+    const fields = fx_meta.structFields(@typeInfo(@TypeOf(known)).@"struct");
     inline for (fields) |field| {
         const T = @field(known, field.name);
         if (std.mem.eql(u8, name, @typeName(T))) {
