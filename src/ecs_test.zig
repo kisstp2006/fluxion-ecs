@@ -392,6 +392,139 @@ test "running over nothing is not an error" {
 // Saving
 // -------------------------------------------------------------------------
 
+test "a tag with no fields is a component like any other, in no bytes" {
+    const Marked = struct {};
+    var world: World = .init(gpa);
+    defer world.deinit();
+
+    const tagged = try world.spawnWith(.{ Position{ .x = 1, .y = 0 }, Marked{} });
+    const plain = try world.spawnWith(.{Position{ .x = 2, .y = 0 }});
+    try world.add(plain, Marked{});
+    try world.remove(plain, Marked);
+    try testing.expect(world.has(tagged, Marked));
+    try testing.expect(!world.has(plain, Marked));
+    try testing.expect(world.get(tagged, Marked) != null);
+    try testing.expectEqual(@as(usize, 1), try Query(.{ Position, Marked }).count(&world));
+    var it = try Query(.{ Marked, Position }).over(&world);
+    const chunk = it.next().?;
+    try testing.expectEqual(@as(usize, 1), chunk.slice(Marked).len);
+    try testing.expectEqual(@as(f32, 1), chunk.slice(Position)[0].x);
+
+    // Switched off and on, and many of them.
+    try world.setEnabled(tagged, Marked, false);
+    try testing.expectEqual(@as(usize, 0), try Query(.{Marked}).count(&world));
+    try world.setEnabled(tagged, Marked, true);
+    for (0..100) |_| _ = try world.spawnWith(.{Marked{}});
+    try testing.expectEqual(@as(usize, 101), try Query(.{Marked}).count(&world));
+
+    // Written down and read back.
+    const bytes = try save.encodeAlloc(gpa, &world);
+    defer gpa.free(bytes);
+    var loaded: World = .init(gpa);
+    defer loaded.deinit();
+    try save.decode(&loaded, bytes, .{ Position, Marked });
+    try testing.expectEqual(@as(usize, 101), try Query(.{Marked}).count(&loaded));
+}
+
+// -------------------------------------------------------------------------
+// Switching off
+// -------------------------------------------------------------------------
+
+test "an entity switched off is passed over by every query and keeps all it has" {
+    var world: World = .init(gpa);
+    defer world.deinit();
+
+    const on = try world.spawnWith(.{ Position{ .x = 1, .y = 0 }, Velocity{ .x = 1, .y = 0 } });
+    const off = try world.spawnWith(.{ Position{ .x = 2, .y = 0 }, Velocity{ .x = 1, .y = 0 } });
+    const Movement = Query(.{ Position, Velocity });
+    try testing.expectEqual(@as(usize, 2), try Movement.count(&world));
+
+    try world.add(off, World.Inactive{});
+    try testing.expect(!world.isActive(off));
+    try testing.expect(world.isActive(on));
+    try testing.expectEqual(@as(usize, 1), try Movement.count(&world));
+    var it = try Movement.over(&world);
+    while (it.next()) |chunk| for (chunk.entities) |e| try testing.expect(e.eql(on));
+
+    // Its components are read as ever, and found by what asks for all.
+    try testing.expectEqual(@as(f32, 2), world.get(off, Position).?.x);
+    try testing.expect(world.getActive(off, Position) == null);
+    try testing.expect(world.getActive(on, Position) != null);
+    var all = try Movement.overAll(&world);
+    var seen: usize = 0;
+    while (all.next()) |chunk| seen += chunk.len();
+    try testing.expectEqual(@as(usize, 2), seen);
+    // A query naming it visits only what is switched off.
+    try testing.expectEqual(@as(usize, 1), try Query(.{ Position, World.Inactive }).count(&world));
+
+    try world.remove(off, World.Inactive);
+    try testing.expectEqual(@as(usize, 2), try Movement.count(&world));
+}
+
+test "a component switched off is not there to anything that asks for it, and comes back as it was" {
+    var world: World = .init(gpa);
+    defer world.deinit();
+
+    const e = try world.spawnWith(.{ Position{ .x = 3, .y = 4 }, Health{ .points = 9 } });
+    try world.setEnabled(e, Health, false);
+    try testing.expect(!world.has(e, Health));
+    try testing.expect(world.get(e, Health) == null);
+    try testing.expect(world.isDisabled(e, Health));
+    try testing.expectEqual(@as(usize, 0), try Query(.{Health}).count(&world));
+    try testing.expectEqual(@as(usize, 1), try Query(.{Position}).count(&world));
+    try testing.expectEqual(@as(u16, 9), world.getEvenDisabled(e, Health).?.points);
+
+    // Written while off, it stays off; switching it off twice is once.
+    try world.add(e, Health{ .points = 5 });
+    try world.setEnabled(e, Health, false);
+    try testing.expect(world.get(e, Health) == null);
+    try testing.expectEqual(@as(u16, 5), world.getEvenDisabled(e, Health).?.points);
+
+    // The twin is an id of its own, and says whose it is.
+    const id = world.findId(Health).?;
+    const twin = try world.disabledIdOf(id);
+    try testing.expect(world.isDisabledId(twin));
+    try testing.expect(!world.isDisabledId(id));
+    try testing.expectEqual(id, world.enabledIdOf(twin));
+    try testing.expectEqualStrings(World.disabled_prefix ++ @typeName(Health), world.infoOf(twin).name);
+
+    try world.setEnabled(e, Health, true);
+    try testing.expectEqual(@as(u16, 5), world.get(e, Health).?.points);
+    try testing.expect(!world.isDisabled(e, Health));
+    try testing.expectEqual(@as(f32, 4), world.get(e, Position).?.y);
+
+    // Taken off while off, it is gone.
+    try world.setEnabled(e, Health, false);
+    try world.remove(e, Health);
+    try testing.expect(world.getEvenDisabled(e, Health) == null);
+}
+
+test "what is switched off is written down and read back switched off" {
+    var world: World = .init(gpa);
+    defer world.deinit();
+
+    const quiet = try world.spawnWith(.{ Position{ .x = 1, .y = 2 }, Health{ .points = 7 } });
+    try world.setEnabled(quiet, Health, false);
+    const asleep = try world.spawnWith(.{Position{ .x = 5, .y = 6 }});
+    try world.add(asleep, World.Inactive{ .itself = false });
+
+    const bytes = try save.encodeAlloc(gpa, &world);
+    defer gpa.free(bytes);
+    var loaded: World = .init(gpa);
+    defer loaded.deinit();
+    try save.decode(&loaded, bytes, .{ Position, Health });
+
+    try testing.expectEqual(@as(usize, 1), try Query(.{Position}).count(&loaded));
+    try testing.expectEqual(@as(usize, 0), try Query(.{Health}).count(&loaded));
+    var it = try Query(.{ Position, World.Inactive }).over(&loaded);
+    const chunk = it.next().?;
+    try testing.expectEqual(@as(f32, 6), chunk.slice(Position)[0].y);
+    try testing.expect(!chunk.slice(World.Inactive)[0].itself);
+    var places = try Query(.{Position}).over(&loaded);
+    const kept = places.next().?.entities[0];
+    try testing.expectEqual(@as(u16, 7), loaded.getEvenDisabled(kept, Health).?.points);
+}
+
 test "a world written down and read back is the same world" {
     var world: World = .init(gpa);
     defer world.deinit();

@@ -56,14 +56,6 @@ pub fn check(comptime T: type) void {
                 " has a slice in it, so it owns memory, so it is not a component." ++
                 " Put the bytes somewhere the world can see and hold an index to them.");
         }
-        if (@sizeOf(T) == 0) {
-            // A tag with no data is a real thing to want, and this is not the
-            // release that has it: an empty column would need a column that
-            // stores nothing, and every loop here assumes a stride.
-            @compileError("fluxion-ecs: " ++ @typeName(T) ++
-                " has no fields, and zero-sized components are not supported yet." ++
-                " Give it a field, or keep the set somewhere else.");
-        }
         if (@sizeOf(T) > max_component_size) {
             @compileError("fluxion-ecs: " ++ @typeName(T) ++ " is larger than " ++
                 std.fmt.comptimePrint("{d}", .{max_component_size}) ++

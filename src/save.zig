@@ -262,6 +262,16 @@ pub fn decode(world: *World, bytes: []const u8, comptime known: anytype) Error!v
 
 /// Find the component this build knows by that name, and check its shape.
 fn match(world: *World, name: []const u8, fingerprint: u64, comptime known: anytype) Error!Match {
+    // A component switched off: its own, under its twin.
+    if (std.mem.startsWith(u8, name, World.disabled_prefix)) {
+        const held = try match(world, name[World.disabled_prefix.len..], fingerprint, known);
+        return .{ .id = try world.disabledIdOf(held.id) };
+    }
+    // What is switched off is known to every world.
+    if (std.mem.eql(u8, name, @typeName(World.Inactive))) {
+        if (fingerprint != data.fingerprintOf(World.Inactive)) return error.ComponentChanged;
+        return .{ .id = try world.idOf(World.Inactive) };
+    }
     const fields = fx_meta.structFields(@typeInfo(@TypeOf(known)).@"struct");
     inline for (fields) |field| {
         const T = @field(known, field.name);

@@ -113,6 +113,27 @@ its own, no operating system at all - an allocator and arithmetic. Saving hands
 you bytes and lets you decide where they go, which is why this works the same
 in a browser as on a server.
 
+## Switching things off
+
+```zig
+try world.add(guard, ecs.Inactive{});        // every query passes over it
+try world.setEnabled(lamp, Light, false);    // `get`, `has` and queries do too
+if (world.getEvenDisabled(lamp, Light)) |light| light.range = 8;
+try world.setEnabled(lamp, Light, true);     // the value it was, as edited
+```
+
+**Switched off is a different archetype, not a flag.** An entity switched off
+carries an `Inactive`, and a query skips every archetype that has one - no loop
+asks each row whether it is on. `overAll`, or a query that names `Inactive`,
+sees it. Its components stay on it and `get` reads them, which is what an
+editor showing it needs.
+
+**A component switched off is moved under its twin.** The twin is the same
+bytes under an id of its own, made the first time it is asked for, so to
+everything that asks for the component it is simply not there - and switched
+on, it is back with the value it had. A save writes it under
+`disabled:<name>` and reads it back switched off.
+
 ## Writing a world down
 
 ```zig
@@ -165,8 +186,6 @@ nothing at all.
   of it is.
 - **Relations and hierarchies.** A parent is an `Entity` in a component, which
   works and is not the same as a library that knows about trees.
-- **Zero-sized tags.** A component must have at least one field; a marker with
-  no data would need a column that stores nothing.
 - **Change detection.** Nothing records which rows were written this frame.
 
 ## Install

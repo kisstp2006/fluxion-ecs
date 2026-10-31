@@ -29,6 +29,13 @@
 //! component values inside a query, where each chunk of rows belongs to
 //! exactly one job. Spawning from inside a parallel loop would have to lock,
 //! and locking is what an ECS is for avoiding. See `query`.
+//!
+//! **Switching off is moving too.** An entity switched off has an `Inactive`
+//! on it, so it is in another archetype, and a query passes over every
+//! archetype with one: no loop asks each row whether it is on. A component
+//! switched off is held under its disabled twin - an id of its own, the same
+//! bytes - so a query for it, `get` and `has` find nothing, and switched on
+//! again it is the value it was. See `setEnabled`.
 
 const std = @import("std");
 const fx_meta = @import("fx_meta.zig");
@@ -61,11 +68,37 @@ by_signature: std.HashMapUnmanaged(
     SignatureContext,
     std.hash_map.default_max_load_percentage,
 ) = .empty,
+/// For each component id, the other of its pair: a component's disabled
+/// twin, a twin's component - null where it has none yet. Kept in step with
+/// `infos`.
+pairs: std.ArrayList(Pair) = .empty,
+/// The twins' names, which are made at run time and so are the world's own.
+twin_names: std.ArrayList([]u8) = .empty,
 /// Counts every change to which entities there are and what each is made
 /// of: a spawn, a despawn, a component added or taken off. Something kept
 /// beside the world - an index into it - is out of date once this has moved
 /// since it was built. Writing a component's value does not move it.
 structure: u64 = 0,
+
+/// What a component id is to the other of its pair. See `pairs`.
+pub const Pair = struct {
+    other: ?component.Id = null,
+    /// Whether this one is the twin: the component switched off.
+    disabled: bool = false,
+};
+
+/// Put on an entity switched off: every query passes over it, while its
+/// components stay on it and `get` reads them as ever. Add it with `add`,
+/// take it off with `remove`, as any component.
+pub const Inactive = struct {
+    /// Whether it was switched off itself, rather than for being part of
+    /// something switched off - a branch of a tree, a group. What the
+    /// caller that switches groups off keeps; nothing here reads it.
+    itself: bool = true,
+};
+
+/// What a disabled twin's name starts with: the rest is its component's.
+pub const disabled_prefix = "disabled:";
 
 pub const Error = error{
     /// More component types than one world may know. See
@@ -83,6 +116,9 @@ pub fn deinit(self: *World) void {
     self.archetypes.deinit(self.gpa);
     self.by_signature.deinit(self.gpa);
     self.infos.deinit(self.gpa);
+    self.pairs.deinit(self.gpa);
+    for (self.twin_names.items) |name| self.gpa.free(name);
+    self.twin_names.deinit(self.gpa);
     self.ids.deinit(self.gpa);
     self.entities.deinit(self.gpa);
     self.* = undefined;
@@ -107,9 +143,52 @@ pub fn idOf(self: *World, comptime T: type) Error!component.Id {
 
     if (self.infos.items.len >= component.max_components) return error.TooManyComponents;
     const id: component.Id = @fromBackingInt(@intCast(self.infos.items.len));
+    try self.pairs.ensureUnusedCapacity(self.gpa, 1);
     try self.infos.append(self.gpa, .of(T));
+    self.pairs.appendAssumeCapacity(.{});
     slot.value_ptr.* = id;
     return id;
+}
+
+/// The id a component switched off is held under: `id`'s disabled twin,
+/// made the first time it is asked for. The twin is `id`'s bytes under
+/// another id - same size, same way of being written - named
+/// `disabled_prefix` and `id`'s name, so a saved world reads it back
+/// switched off.
+pub fn disabledIdOf(self: *World, id: component.Id) Error!component.Id {
+    const pair = self.pairs.items[id.index()];
+    std.debug.assert(!pair.disabled);
+    if (pair.other) |twin| return twin;
+
+    if (self.infos.items.len >= component.max_components) return error.TooManyComponents;
+    const base = self.infos.items[id.index()];
+    const name = try std.mem.concat(self.gpa, u8, &.{ disabled_prefix, base.name });
+    errdefer self.gpa.free(name);
+    try self.twin_names.ensureUnusedCapacity(self.gpa, 1);
+    try self.pairs.ensureUnusedCapacity(self.gpa, 1);
+    try self.infos.ensureUnusedCapacity(self.gpa, 1);
+
+    const twin: component.Id = @fromBackingInt(@intCast(self.infos.items.len));
+    var info = base;
+    info.name = name;
+    self.twin_names.appendAssumeCapacity(name);
+    self.infos.appendAssumeCapacity(info);
+    self.pairs.appendAssumeCapacity(.{ .other = id, .disabled = true });
+    self.pairs.items[id.index()].other = twin;
+    return twin;
+}
+
+/// The component a disabled twin holds switched off; any other id is
+/// itself.
+pub fn enabledIdOf(self: *const World, id: component.Id) component.Id {
+    const pair = self.pairs.items[id.index()];
+    return if (pair.disabled) pair.other.? else id;
+}
+
+/// Whether `id` is a disabled twin: what an archetype's ids say of a
+/// component on it switched off.
+pub fn isDisabledId(self: *const World, id: component.Id) bool {
+    return self.pairs.items[id.index()].disabled;
 }
 
 /// The id `T` already has, or null. For a query that must not change the
@@ -254,26 +333,115 @@ pub fn add(self: *World, e: Entity, value: anytype) (Error || error{NoSuchEntity
     const id = try self.idOf(T);
 
     const record = (self.entities.get(e) orelse return error.NoSuchEntity).*;
-    if (self.archetypes.items[record.archetype].columnOf(id)) |column| {
-        column.set(record.row, @ptrCast(&value));
+    // One it has switched off is written switched off.
+    if (self.cellEvenDisabled(record, id)) |cell| {
+        @memcpy(cell[0..@sizeOf(T)], std.mem.asBytes(&value));
         return;
     }
 
-    const moved = try self.moveTo(e, record, id, .adding);
+    const moved = try self.moveTo(e, record, .{ .add = id });
     self.archetypes.items[moved.archetype].columnOf(id).?.set(moved.row, @ptrCast(&value));
 }
 
-/// Take a component off `e`. Doing so when it has none does nothing.
+/// Take a component off `e`, switched on or off. Doing so when it has none
+/// does nothing.
 pub fn remove(self: *World, e: Entity, comptime T: type) Error!void {
     const id = self.findId(T) orelse return;
+    return self.removeId(e, id);
+}
+
+/// `remove`, for a component known by its id.
+pub fn removeId(self: *World, e: Entity, id: component.Id) Error!void {
     const record = (self.entities.get(e) orelse return).*;
-    if (!self.archetypes.items[record.archetype].signature().contains(id)) return;
-    _ = try self.moveTo(e, record, id, .removing);
+    const signature = self.archetypes.items[record.archetype].signature();
+    if (signature.contains(id)) {
+        _ = try self.moveTo(e, record, .{ .remove = id });
+    } else if (self.pairs.items[id.index()].other) |twin| {
+        if (signature.contains(twin)) _ = try self.moveTo(e, record, .{ .remove = twin });
+    }
+}
+
+/// Switch `e`'s `T` on or off. Off, it is held under its disabled twin:
+/// `get`, `has` and every query pass over it as if it were not there, and
+/// on again it is the value it was. `getEvenDisabled` reads it either way.
+/// Doing so to one it has not got, or one already so, does nothing.
+pub fn setEnabled(self: *World, e: Entity, comptime T: type, on: bool) Error!void {
+    return self.setEnabledId(e, try self.idOf(T), on);
+}
+
+/// `setEnabled`, for a component known by its id.
+pub fn setEnabledId(self: *World, e: Entity, id: component.Id, on: bool) Error!void {
+    std.debug.assert(!self.isDisabledId(id));
+    const record = (self.entities.get(e) orelse return).*;
+    const signature = self.archetypes.items[record.archetype].signature();
+    if (on) {
+        const twin = self.pairs.items[id.index()].other orelse return;
+        if (!signature.contains(twin)) return;
+        _ = try self.moveTo(e, record, .{ .remove = twin, .add = id, .carry = true });
+    } else {
+        if (!signature.contains(id)) return;
+        const twin = try self.disabledIdOf(id);
+        _ = try self.moveTo(e, record, .{ .remove = id, .add = twin, .carry = true });
+    }
+}
+
+/// Whether `e` has a `T` switched off. False for one it has on, and for
+/// one it has not got.
+pub fn isDisabled(self: *const World, e: Entity, comptime T: type) bool {
+    const id = self.findId(T) orelse return false;
+    return self.isDisabledOn(e, id);
+}
+
+/// `isDisabled`, for a component known by its id.
+pub fn isDisabledOn(self: *const World, e: Entity, id: component.Id) bool {
+    const twin = self.pairs.items[id.index()].other orelse return false;
+    const record = self.entities.getConst(e) orelse return false;
+    return self.archetypes.items[record.archetype].signature().contains(twin);
+}
+
+/// `e`'s `T`, switched on or off: what an editor shows and a script reads
+/// of one switched off. Null when it has none.
+pub fn getEvenDisabled(self: *World, e: Entity, comptime T: type) ?*T {
+    const id = self.findId(T) orelse return null;
+    const cell = self.cellOfEvenDisabled(e, id) orelse return null;
+    return @ptrCast(@alignCast(cell));
+}
+
+/// `cellOf`, finding the component switched off too.
+pub fn cellOfEvenDisabled(self: *World, e: Entity, id: component.Id) ?[*]u8 {
+    const record = (self.entities.get(e) orelse return null).*;
+    return self.cellEvenDisabled(record, id);
+}
+
+fn cellEvenDisabled(self: *World, record: Record, id: component.Id) ?[*]u8 {
+    const archetype = &self.archetypes.items[record.archetype];
+    if (archetype.cell(id, record.row)) |cell| return cell;
+    const twin = self.pairs.items[id.index()].other orelse return null;
+    return archetype.cell(twin, record.row);
+}
+
+/// Whether `e` is switched on: alive, and without an `Inactive`.
+pub fn isActive(self: *const World, e: Entity) bool {
+    return self.isAlive(e) and !self.has(e, Inactive);
+}
+
+/// `get`, for an entity switched on only: what a query would hand out of
+/// it. What a system that keeps something of its own per entity - a body,
+/// a sound playing - asks to know it is still to keep it.
+pub fn getActive(self: *World, e: Entity, comptime T: type) ?*T {
+    if (self.has(e, Inactive)) return null;
+    return self.get(e, T);
 }
 
 /// Does `e` have one of these?
 pub fn has(self: *const World, e: Entity, comptime T: type) bool {
     const id = self.findId(T) orelse return false;
+    const record = self.entities.getConst(e) orelse return false;
+    return self.archetypes.items[record.archetype].signature().contains(id);
+}
+
+/// Does `e` have the component of this id, switched on?
+pub fn hasId(self: *const World, e: Entity, id: component.Id) bool {
     const record = self.entities.getConst(e) orelse return false;
     return self.archetypes.items[record.archetype].signature().contains(id);
 }
@@ -301,11 +469,18 @@ pub fn getConst(self: *const World, e: Entity, comptime T: type) ?*const T {
     return @ptrCast(@alignCast(bytes));
 }
 
-const Direction = enum { adding, removing };
+/// How a move changes an entity's set.
+const Change = struct {
+    add: ?component.Id = null,
+    remove: ?component.Id = null,
+    /// The removed one's bytes are the added one's: a component switched
+    /// on or off.
+    carry: bool = false,
+};
 
-/// Move `e` to the archetype that is its current one plus or minus `id`,
+/// Move `e` to the archetype that is its current one with `change` made,
 /// carrying every component both archetypes have.
-fn moveTo(self: *World, e: Entity, record: Record, id: component.Id, how: Direction) Error!Record {
+fn moveTo(self: *World, e: Entity, record: Record, change: Change) Error!Record {
     const source_ids = self.archetypes.items[record.archetype].ids;
 
     // The target's set, on the stack: an entity cannot have more components
@@ -313,11 +488,11 @@ fn moveTo(self: *World, e: Entity, record: Record, id: component.Id, how: Direct
     var buffer: [component.max_components]component.Id = undefined;
     var length: usize = 0;
     for (source_ids) |existing| {
-        if (how == .removing and existing == id) continue;
+        if (change.remove != null and existing == change.remove.?) continue;
         buffer[length] = existing;
         length += 1;
     }
-    if (how == .adding) {
+    if (change.add) |id| {
         buffer[length] = id;
         length += 1;
         std.mem.sort(component.Id, buffer[0..length], {}, component.Signature.lessThan);
@@ -332,8 +507,11 @@ fn moveTo(self: *World, e: Entity, record: Record, id: component.Id, how: Direct
     const row = target.appendUndefined(e);
     const source = &self.archetypes.items[record.archetype];
     for (source.ids, source.columns) |source_id, *column| {
-        if (how == .removing and source_id == id) continue;
-        target.columnOf(source_id).?.set(row, column.at(record.row));
+        const into = if (change.remove != null and source_id == change.remove.?)
+            if (change.carry) change.add.? else continue
+        else
+            source_id;
+        target.columnOf(into).?.set(row, column.at(record.row));
     }
 
     self.removeRow(record);

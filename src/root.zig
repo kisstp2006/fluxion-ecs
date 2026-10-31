@@ -75,6 +75,10 @@ const query_module = @import("query.zig");
 /// a handle to something dead answer no. See `entity`.
 pub const Entity = entity_module.Entity;
 
+/// Put on an entity switched off, for every query to pass over. See
+/// `World.Inactive`.
+pub const Inactive = World.Inactive;
+
 /// No entity. Also what all-zero bytes mean.
 pub const none = entity_module.none;
 

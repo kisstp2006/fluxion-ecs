@@ -34,6 +34,12 @@
 //! same call runs them on the calling thread, so a browser build is the same
 //! code taking longer.
 //!
+//! **What is switched off is not visited.** An entity with a
+//! `World.Inactive` is passed over by every query but one that names
+//! `Inactive` itself or is made with `overAll`; a component switched off is
+//! not the component, so nothing asking for it finds it. See
+//! `World.setEnabled`.
+//!
 //! **Do not change the world inside one.** Spawning, despawning, adding and
 //! removing all move rows, and the slices a chunk handed out point at rows.
 //! Collect what to change and do it after the loop; `World.despawn` after the
@@ -78,6 +84,13 @@ pub fn Query(comptime types: anytype) type {
 
         /// How many component types this query asks for.
         pub const arity = fields.len;
+
+        /// Whether this query asks for what is switched off by name: then it
+        /// visits it, and nothing else.
+        const names_inactive = blk: {
+            for (fields) |field| if (@field(types, field.name) == World.Inactive) break :blk true;
+            break :blk false;
+        };
 
         /// The component type at position `i` of the query.
         pub fn TypeAt(comptime i: usize) type {
@@ -153,6 +166,8 @@ pub fn Query(comptime types: anytype) type {
         pub const Iterator = struct {
             world: *World,
             ids: [arity]component.Id,
+            /// Archetypes with this are passed over: what is switched off.
+            skip: ?component.Id = null,
             at: usize = 0,
 
             pub fn next(self: *Iterator) ?Chunk {
@@ -166,6 +181,7 @@ pub fn Query(comptime types: anytype) type {
                     // having to care.
                     if (archetype.len() == 0) continue;
                     if (!archetype.signature().containsAll(&self.ids)) continue;
+                    if (self.skip) |id| if (archetype.signature().contains(id)) continue;
 
                     var bases: [arity][*]u8 = undefined;
                     inline for (0..arity) |i| {
@@ -187,6 +203,14 @@ pub fn Query(comptime types: anytype) type {
         /// Registers any component this query names that the world has not
         /// seen, which is why it can fail and why it takes a mutable world.
         pub fn over(world: *World) World.Error!Iterator {
+            var it = try overAll(world);
+            if (!names_inactive) it.skip = world.findId(World.Inactive);
+            return it;
+        }
+
+        /// `over`, visiting what is switched off too: for what writes a
+        /// world down, or shows all of it.
+        pub fn overAll(world: *World) World.Error!Iterator {
             var ids: [arity]component.Id = undefined;
             inline for (0..arity) |i| ids[i] = try world.idOf(TypeAt(i));
             return .{ .world = world, .ids = ids };

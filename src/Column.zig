@@ -31,12 +31,11 @@ pub const empty_for = init;
 
 /// A column for a component of this size and alignment, holding nothing yet.
 pub fn init(stride: usize, alignment: mem.Alignment) Column {
-    std.debug.assert(stride != 0);
     return .{ .bytes = &.{}, .stride = stride, .alignment = alignment };
 }
 
 pub fn deinit(self: *Column, gpa: Allocator) void {
-    if (self.capacity != 0) gpa.rawFree(self.bytes, self.alignment, @returnAddress());
+    if (self.capacity != 0 and self.stride != 0) gpa.rawFree(self.bytes, self.alignment, @returnAddress());
     self.* = undefined;
 }
 
@@ -47,6 +46,11 @@ pub fn deinit(self: *Column, gpa: Allocator) void {
 /// know its type.
 pub fn ensureCapacity(self: *Column, gpa: Allocator, wanted: usize) Allocator.Error!void {
     if (wanted <= self.capacity) return;
+    // A tag's column: as many rows as wanted, in no bytes at all.
+    if (self.stride == 0) {
+        self.capacity = wanted;
+        return;
+    }
 
     var capacity = if (self.capacity == 0) @max(wanted, 4) else self.capacity;
     while (capacity < wanted) capacity *|= 2;
