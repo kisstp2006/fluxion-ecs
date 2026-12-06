@@ -253,6 +253,7 @@ that every reference found the same new entity.
 zig build test        # run the test suite, and build the wasm
 zig build example     # 100k entities on every core and on none, then saved
 zig build web         # the browser example into zig-out/web
+zig build bench       # timings; -- --out ecs.json writes them as fluxion-bench-v1
 zig build docs        # generate API documentation into zig-out/docs
 ```
 

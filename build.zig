@@ -33,6 +33,20 @@ pub fn build(b: *std.Build) void {
         .root_module = example_mod,
     })).step);
 
+    // zig build bench [-- --out ecs.json]: spawning, queries, structural
+    // changes and saving, timed on worlds filled from a fixed seed. Always
+    // optimised: a debug build's timings say nothing.
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("bench/bench.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .fast else optimize,
+        .imports = &.{.{ .name = "fluxion_ecs", .module = module(b, target, if (optimize == .debug) .fast else optimize, .private) }},
+    });
+    const bench = b.addExecutable(.{ .name = "fluxion-ecs-bench", .root_module = bench_mod });
+    const run_bench = b.addRunArtifact(bench);
+    run_bench.addPassthruArgs();
+    b.step("bench", "Time spawning, queries, structural changes and saving").dependOn(&run_bench.step);
+
     // zig build web -> zig-out/web
     //
     // The same world, in a browser: no threads, so the scheduler has no
