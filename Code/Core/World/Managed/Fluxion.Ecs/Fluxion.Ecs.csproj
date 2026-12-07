@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageId>Fluxion.Ecs</PackageId>
+    <Version>0.4.0</Version>
+    <Description>C# layer over the Fluxion ECS C core: a world of entities grouped by what they are made of, queries over plain arrays, jobs over every core, and saves the same as the Zig library's.</Description>
+    <!-- Where the shared library is: `zig build native` puts it in zig-out/bin (Windows) or zig-out/lib. -->
+    <FluxionEcsNativeDir Condition="'$(FluxionEcsNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../../../../zig-out/bin</FluxionEcsNativeDir>
+    <FluxionEcsNativeDir Condition="'$(FluxionEcsNativeDir)' == ''">$(MSBuildThisFileDirectory)../../../../../zig-out/lib</FluxionEcsNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(FluxionEcsNativeDir)/*fluxion_ecs.so;$(FluxionEcsNativeDir)/*fluxion_ecs.dylib;$(FluxionEcsNativeDir)/*fluxion_ecs.dll"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

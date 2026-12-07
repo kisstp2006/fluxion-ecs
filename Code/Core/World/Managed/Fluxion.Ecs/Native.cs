@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: BSL-1.0
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace Fluxion.Ecs;
+
+/// <summary>The C core's API, as Code/Core/World/fluxion_ecs.h declares it, and the scheduler the same library
+/// carries (fluxion_jobs.h).</summary>
+internal static unsafe partial class Native
+{
+    private const string Library = "fluxion_ecs";
+
+    internal const uint AbiVersion = 1;
+    internal const int MaxTerms = 16;
+    internal const uint QueryAll = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ComponentDesc
+    {
+        internal byte* Name;
+        internal byte* Schema;
+        internal nuint Size, Alignment;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ComponentInfo
+    {
+        internal byte* Name;
+        internal ulong Fingerprint;
+        internal uint Size, Alignment;
+        internal ushort Other;
+        internal byte Disabled;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Query
+    {
+        internal void* World;
+        internal uint Count, At;
+        internal fixed ushort Ids[MaxTerms];
+        internal ushort Skip;
+        internal fixed uint Strides[MaxTerms];
+    }
+
+    [InlineArray(MaxTerms)]
+    internal struct Columns
+    {
+        private nint _first;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Chunk
+    {
+        internal Entity* Entities;
+        internal nuint Count;
+        internal Columns Columns;
+        internal uint Archetype;
+        internal nuint First;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ArchetypeInfo
+    {
+        internal ushort* Ids;
+        internal uint IdCount;
+        internal Entity* Entities;
+        internal nuint Count;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Stats
+    {
+        internal nuint Entities, Archetypes, Components, ColumnBytes;
+    }
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_abi_version")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint AbiVersionOf();
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_world_create")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus WorldCreate(void** world);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_world_destroy")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void WorldDestroy(void* world);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_register")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus Register(void* world, ComponentDesc* desc, ushort* id);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_find")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial ushort Find(void* world, byte* name, nuint length);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_component_count")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint ComponentCount(void* world);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_component_info_of")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus ComponentInfoOf(void* world, ushort id, ComponentInfo* info);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_inactive_id")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus InactiveId(void* world, ushort* id);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_disabled_id_of")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus DisabledIdOf(void* world, ushort id, ushort* twin);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_spawn")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus Spawn(void* world, Entity* entity);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_spawn_with")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus SpawnWith(void* world, ushort* ids, void** values, nuint count, Entity* entity);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_spawn_many")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus SpawnMany(void* world, ushort* ids, void** columns, nuint count, nuint n, Entity* entities);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_despawn")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void Despawn(void* world, Entity entity);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_is_alive")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool IsAlive(void* world, Entity entity);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_count")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial nuint Count(void* world);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_structure")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial ulong Structure(void* world);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_add")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus Add(void* world, Entity entity, ushort id, void* value);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_remove")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus Remove(void* world, Entity entity, ushort id);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_set_enabled")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus SetEnabled(void* world, Entity entity, ushort id, [MarshalAs(UnmanagedType.U1)] bool on);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_is_disabled")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool IsDisabled(void* world, Entity entity, ushort id);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_get")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void* Get(void* world, Entity entity, ushort id);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_get_even_disabled")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void* GetEvenDisabled(void* world, Entity entity, ushort id);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_is_active")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool IsActive(void* world, Entity entity);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_query_init")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus QueryInit(void* world, ushort* ids, nuint count, uint flags, Query* query);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_query_next")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool QueryNext(Query* query, Chunk* chunk);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_query_count")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial nuint QueryCount(Query* query);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_chunk_optional")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void* ChunkOptional(void* world, Chunk* chunk, ushort id);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_each")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus Each(Query* query, void* jobs, nuint grain, delegate* unmanaged[Cdecl]<void*, Chunk*, void> fn, void* context);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_archetype_count")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint ArchetypeCount(void* world);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_archetype_info_of")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus ArchetypeInfoOf(void* world, uint archetype, ArchetypeInfo* info);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_stats_of")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void StatsOf(void* world, Stats* stats);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_save")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus Save(void* world, byte** bytes, nuint* length);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_free")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void Free(void* bytes);
+
+    [LibraryImport(Library, EntryPoint = "fx_ecs_load")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial EcsStatus Load(void* world, byte* bytes, nuint length);
+
+    // The scheduler fx_ecs_each runs on, from the same library.
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct JobOptions
+    {
+        internal uint Workers, Capacity, Edges, Flags, SpinUs, Reserved;
+        internal nuint StackSize;
+        internal void* Alloc, FreeFn, Context;
+    }
+
+    [LibraryImport(Library, EntryPoint = "fx_jobs_options_init")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void JobOptionsInit(JobOptions* options);
+
+    [LibraryImport(Library, EntryPoint = "fx_jobs_create")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial int JobsCreate(JobOptions* options, void** jobs);
+
+    [LibraryImport(Library, EntryPoint = "fx_jobs_destroy")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void JobsDestroy(void* jobs);
+
+    [LibraryImport(Library, EntryPoint = "fx_jobs_worker_count")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint JobsWorkerCount(void* jobs);
+}

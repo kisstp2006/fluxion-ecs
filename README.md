@@ -1,262 +1,223 @@
 # Fluxion ECS
 
-The world, and everything in it. For Zig 0.17, on every core the machine has
-or on none at all, which is the browser.
+The world, and everything in it: a C core with a C3 module and a C# layer
+over it. On every core the machine has, or on none at all, which is the
+browser.
 
-| Module | What it is |
-| --- | --- |
-| `World` | Entities, the components on them, and what it costs. |
-| `Query` | Everything with a set of components, in slices. |
-| `save` | A world written down and read back. |
-| `component` | What a component is allowed to be. |
-| `Archetype` | Every entity of one shape, as a table. |
-| `Column` | One component's values for one archetype. |
+## Use
 
-```zig
-const ecs = @import("fluxion_ecs");
+```c
+fx_ecs_world *world;
+fx_ecs_world_create(&world);
 
-const Position = struct { x: f32, y: f32 };
-const Velocity = struct { x: f32, y: f32 };
+fx_ecs_component position, velocity;
+fx_ecs_register(world, &(fx_ecs_component_desc){"Position", "struct{x:f32,y:f32}", sizeof(Position)}, &position);
+fx_ecs_register(world, &(fx_ecs_component_desc){"Velocity", "struct{x:f32,y:f32}", sizeof(Velocity)}, &velocity);
 
-var world: ecs.World = .init(gpa);
-defer world.deinit();
+fx_ecs_component shape[] = {position, velocity};
+fx_ecs_entity ship;
+fx_ecs_spawn_with(world, shape, (const void *const[]){&(Position){0, 0}, &(Velocity){1, 0}}, 2, &ship);
 
-_ = try world.spawnWith(.{ Position{ .x = 0, .y = 0 }, Velocity{ .x = 1, .y = 0 } });
+fx_ecs_query q;
+fx_ecs_query_init(world, shape, 2, 0, &q);
+for (fx_ecs_chunk chunk; fx_ecs_query_next(&q, &chunk);) {
+    Position *at = chunk.columns[0];
+    const Velocity *speed = chunk.columns[1];
+    for (size_t i = 0; i < chunk.count; i++) at[i].x += speed[i].x * delta;
+}
+```
 
-const Movement = ecs.Query(.{ Position, Velocity });
+```csharp
+using var world = new World();
+var ship = world.Spawn(new Position(0, 0), new Velocity(1, 0));
 
-fn move(delta: f32, chunk: Movement.Chunk) void {
-    const at = chunk.slice(Position);
-    const speed = chunk.slice(Velocity);
-    for (at, speed) |*p, v| {
-        p.x += v.x * delta;
-        p.y += v.y * delta;
-    }
+foreach (var chunk in world.Query<Position, Velocity>())
+{
+    var at = chunk.Column<Position>(0);
+    var speed = chunk.Column<Velocity>(1);
+    for (var i = 0; i < at.Length; i++) at[i].X += speed[i].X * delta;
 }
 
-try Movement.each(&world, &jobs, delta, move, .{});
+using var jobs = new Scheduler();
+world.Query<Position, Velocity>().Each(jobs, 1024, chunk => Move(chunk, delta));
 ```
+
+The C3 module (`import fluxion::ecs;`) is the same calls as methods on
+`ecs::World`, with `world.component(Position, "Position", "struct{x:f32,y:f32}")`
+checking the struct against its schema and `chunk.column(Position, 0)` a slice.
 
 **Entities are grouped by what they are made of.** Everything with exactly the
 same set of components lives in one table, in rows that line up, so a query
-hands out plain Zig slices and the loop over them is an ordinary loop the
-compiler can vectorise and the processor can prefetch. There is no branch
-inside it asking whether this one has a velocity: the query answered that when
-it chose which tables to visit.
+hands out plain arrays and the loop over them is an ordinary loop the compiler
+can vectorise. There is no branch inside it asking whether this one has a
+velocity: the query answered that when it chose which tables to visit.
 
 **Adding a component moves the entity.** Its row is copied into the table with
-the larger set and taken out of the one it was in - a handful of `memcpy`s, and
-the price of the layout above. An entity whose shape never changes never pays
-it, and `spawnWith` puts one straight into its final table rather than moving
-it once per component.
+the larger set and taken out of the one it was in - a few copies, and the
+price of the layout above. `fx_ecs_spawn_with` puts an entity straight into its
+final table, and `fx_ecs_spawn_many` puts a whole batch there from columns
+(what the C# `SpawnMany` hands over).
 
 **An entity is eight bytes with a generation in them.** A handle to something
 that died reads as dead for ever, however many times its slot is reused. It is
-a [Fluxion Id](https://github.com/kisstp2006/fluxion-id) handle: a value to
-copy, compare, put in a hash map, or store in a component.
+a [Fluxion Id](https://github.com/kisstp2006/fluxion-id) handle, and zero is
+none, so a zeroed component holds no entity.
 
-## A component is plain data
+## A component is plain data, described once
 
-No pointers, no slices, nothing that owns anything - checked at compile time,
-with a message naming the type. That is not a restriction waiting to be lifted.
-It is what lets a row be moved with `memcpy`, a removal be a swap with the last
-row, a column be handed to a job as a slice, and a world be written to a file
-that opens on a different machine. Every one of those stops being true the
-moment a component holds a pointer.
+A component type is a name and a schema in
+[Fluxion Data](https://github.com/kisstp2006/fluxion-data)'s grammar, with one
+more type, `entity`:
 
-The rule is [Fluxion Data](https://github.com/kisstp2006/fluxion-data)'s:
-`schema.check` refuses what no format can carry, and `schema.allocates` is
-exactly the question "does reading one of these need an allocator", which for a
-component must be no. Text in a component is an index into a table of text.
+```
+type = "bool" | ("u"|"i") bits | "f16" | "f32" | "f64" | "entity"
+     | "enum(u" bits "){" name ("," name)* "}"
+     | "[" count "]" type | "struct{" [name ":" type ("," name ":" type)*] "}"
+```
+
+laid out as C lays out the matching struct. From that one string come the
+bytes a save writes, the layout C, C3 and C# agree on, and where the entities
+inside a component are, to be rewritten when a world is loaded. The size and
+alignment given with it are checked against the schema's, which is what
+catches a struct and its description that have drifted apart.
+
+No pointers, slices, optionals or unions: a row is moved by copying it, a
+removal is a swap with the last row, a column is handed to a job as an array,
+and a world is written to a file that opens on another machine. Every one of
+those stops being true the moment a component holds a pointer.
+
+The C# layer writes the schema itself, from the struct's fields in order
+(`[Component(Name = ..., Schema = ...)]` says otherwise); a struct with no
+fields is a tag, in no bytes.
 
 ## On every core, and on none
 
-```zig
-var jobs: ecs.Jobs = try .init(gpa, .{ .io = io });   // or .{ .io = null }
-defer jobs.deinit();
-
-try Movement.each(&world, &jobs, delta, move, .{ .grain = 1024 });
-```
-
-`each` cuts the matching rows into chunks and hands each to a
-[Fluxion Jobs](https://github.com/kisstp2006/fluxion-jobs) scheduler. Chunks do
-not overlap - no row is in two of them - so no two jobs ever touch the same
-memory and nothing locks. With no workers the same call runs the chunks on the
-calling thread, which is what a browser build does and is the only difference
-there.
-
-A hundred thousand entities in three shapes, sixty steps, on an eight-core
-machine:
-
-| | wall time |
-| --- | --- |
-| 7 workers | 15 ms |
-| 0 workers | 45 ms |
-
-**What `each` must not do is change the world.** Spawning, despawning, adding
-and removing all move rows, and a chunk holds slices of rows. Collect what to
-change and do it after the loop.
-
-## In a browser
-
-```bash
-zig build web          # zig-out/web/index.html and the .wasm beside it
-```
-
-Ten thousand things moving on a canvas, with the world saved and loaded from
-inside the page. No threads: `Jobs` sees the target has none and has zero
-workers, and the animation frame runs the chunks itself. Nothing in the library
-is compiled out and nothing is stubbed.
-
-**It runs anywhere because it does nothing.** No files, no clock, no threads of
-its own, no operating system at all - an allocator and arithmetic. Saving hands
-you bytes and lets you decide where they go, which is why this works the same
-in a browser as on a server.
+`fx_ecs_each` cuts the matching rows into pieces of at most `grain` rows and
+hands them to a [Fluxion Jobs](https://github.com/kisstp2006/fluxion-jobs)
+scheduler, which the library carries (`fx_jobs_*` from the same shared
+library, `Scheduler` in C#). Pieces do not overlap, so nothing locks. With no
+scheduler the same call runs them on the calling thread, which is what a
+browser build does. What a piece must not do is change the world's shape:
+collect what to change and do it after.
 
 ## Switching things off
 
-```zig
-try world.add(guard, ecs.Inactive{});        // every query passes over it
-try world.setEnabled(lamp, Light, false);    // `get`, `has` and queries do too
-if (world.getEvenDisabled(lamp, Light)) |light| light.range = 8;
-try world.setEnabled(lamp, Light, true);     // the value it was, as edited
-```
+An entity switched off carries `World.Inactive` (`fx_ecs_inactive_id`), and a
+query skips every table that has it - unless it names it, or is made with
+`FX_ECS_QUERY_ALL`. Its components stay on it and `fx_ecs_get` reads them.
 
-**Switched off is a different archetype, not a flag.** An entity switched off
-carries an `Inactive`, and a query skips every archetype that has one - no loop
-asks each row whether it is on. `overAll`, or a query that names `Inactive`,
-sees it. Its components stay on it and `get` reads them, which is what an
-editor showing it needs.
-
-**A component switched off is moved under its twin.** The twin is the same
-bytes under an id of its own, made the first time it is asked for, so to
-everything that asks for the component it is simply not there - and switched
-on, it is back with the value it had. A save writes it under
-`disabled:<name>` and reads it back switched off.
+A component switched off (`fx_ecs_set_enabled`) is moved under its twin: the
+same bytes under an id of its own, named `disabled:` and the component's name.
+To everything that asks for the component it is not there; switched back on,
+it has the value it had. A save writes it under the twin's name and reads it
+back switched off.
 
 ## Writing a world down
 
-```zig
-const bytes = try ecs.save.encodeAlloc(gpa, &world);
-defer gpa.free(bytes);
-
-var loaded: ecs.World = .init(gpa);
-defer loaded.deinit();
-try ecs.save.decode(&loaded, bytes, .{ Position, Velocity, Health });
-```
-
 ```
 FXWD              four bytes, so a file that is not one is noticed at once
-version           one byte: the container's own
-flags, padding    three bytes of zero
+version           one byte, then three of zero
 components        how many, then each one's name and schema fingerprint
-shapes            every archetype: its components, and which entities are in
-                  which row
-values            every archetype's columns, in the same order
+shapes            every table holding something: its components, and which
+                  entity is in which row
+values            every table's columns, through Fluxion Data's rules
 ```
 
-**The shapes come before the values, and that is what makes loading one pass.**
-Every entity in the file exists before the first component is read, so a
-component holding a reference to an entity in the last archetype can be
-rewritten while reading the first.
+**The same world is the same bytes as the Zig library's.** The tests build the
+world a Zig program saved (`Data/UnitTests/World/zig_world.fxwd`) - from C,
+and from C# with its schemas made from the struct fields - and compare the
+save byte for byte, then read the Zig file back.
 
-**Components go through Fluxion Data, not through `memcpy`.** Writing the
-columns as they sit in memory would be quicker and would make a save only the
-machine that wrote it can read: padding, endianness and field order are the
-compiler's business. Each value goes through its own type's encoder instead.
+**The shapes come before the values.** Every entity in the file exists before
+the first value is read, so an `entity` inside a component is rewritten to the
+one this world made while reading, in one pass. Loading mints new handles: a
+generation counts how many things have lived in a slot, and a fresh world has
+had none.
 
-**A component is found by name and checked by fingerprint.** The name is
-`@typeName(T)`, stable across runs; the fingerprint says whether the fields are
-still what they were. A file whose `Position` has grown a `z` is refused rather
-than read as something it is not.
+**A component is found by name and checked by fingerprint.** A file whose
+`Position` has grown a `z` is refused with `FX_ECS_COMPONENT_CHANGED` rather
+than read as something it is not, and a file cut short or bent anywhere is
+read as something or refused, never read past its end (the tests bend every
+bit of a save).
 
-**Entities come back as different entities, and references still work.** A
-handle cannot be reproduced exactly - its generation counts how many things
-have lived in a slot, and a fresh world has had none - so loading mints new
-ones and rewrites every `Entity` stored inside a component to match. That walk
-is generated per component type at compile time, so an entity three structs
-deep inside a component is rewritten too, and a component with none costs
-nothing at all.
+## Speed
 
-## What is not here yet
+Against the Zig library this replaced, on Windows on an 8-thread laptop, the
+median of five runs taken in turn with the Zig one (`zig build bench`, the
+same cases filled from the same seed through the same generator):
 
-- **A system scheduler.** Systems are functions you call; there is no graph
-  that reads their component access and runs the ones that do not conflict at
-  the same time. The parallelism here is inside one query, which is where most
-  of it is.
-- **Relations and hierarchies.** A parent is an `Entity` in a component, which
-  works and is not the same as a library that knows about trees.
-- **Change detection.** Nothing records which rows were written this frame.
+| Case | Zig | C | |
+| --- | --- | --- | --- |
+| 100k entities spawned, two components | 17.6 ms | 12.1 ms | 1.5× |
+| 100k entities spawned, five components | 32.1 ms | 15.5 ms | 2.1× |
+| 100k entities spawned, three shapes | 22.2 ms | 12.6 ms | 1.8× |
+| 100k entities despawned, shuffled | 11.3 ms | 10.5 ms | 8% less: memory's time, a few cache misses an entity on both |
+| A query over 100k, one table | 80 µs | 37 µs | 2.2× |
+| A query over 100k in 64 tables | 149 µs | 45 µs | 3.3× |
+| A query over 100k in 256 tables | 202 µs | 79 µs | 2.6× |
+| A query over 100k in 1024 tables | 359 µs | 347 µs | 3% less (the fastest runs: 138 against 127 µs) |
+| A query over 100k in 4096 tables | 1003 µs | 673 µs | 1.5× |
+| `each` over 100k, no workers | 124 µs | 40 µs | 3.1× |
+| `each` over 100k, 7 workers | 45 µs | 22 µs | 2.0× |
+| 100k components added and taken off | 22.5 ms | 12.3 ms | 1.8× |
+| The same from a table of five | 39.5 ms | 16.9 ms | 2.3× |
+| 100k components switched off and on | 19.0 ms | 10.1 ms | 1.9× |
+| A world of 100k saved | 8.5 ms | 3.6 ms | 2.4× |
+| A world of 100k loaded | 29.2 ms | 19.9 ms | 1.5× |
 
-## Install
+The machine was busy with other work while these ran, so single runs spread
+widely; the median and the fastest of the five agree on which is quicker in
+every case. Where the two are close - a despawn, a query over a thousand small
+tables - the time is the memory's: each is a handful of cache misses an
+entity or a table, the same misses on both.
 
-```bash
-zig fetch --save git+https://github.com/kisstp2006/fluxion-ecs
-```
+A spawn finds its table through a hash of the sorted set and copies each value
+with a load and a store for the common sizes; a move between tables follows an
+edge cached on the table it leaves. A table is one allocation - its column
+headers, its ids, its entities and every column - and a query asks for the
+next one while the caller works through this one; the loop over the rows is
+the caller's own. A save writes a column a value type at a time
+through Fluxion Data's integer runs, and reserves the bytes a column can take
+once.
 
-Or, for a checkout next to your project, add to `build.zig.zon`:
+## Layout
 
-```zig
-.dependencies = .{
-    .fluxion_ecs = .{ .path = "../fluxion-ecs" },
-},
-```
-
-Either way, wire it up in `build.zig`:
-
-```zig
-const fluxion = b.dependency("fluxion_ecs", .{
-    .target = target,
-    .optimize = optimize,
-});
-exe_mod.addImport("fluxion_ecs", fluxion.module("fluxion_ecs"));
-```
-
-```zig
-const ecs = @import("fluxion_ecs");
-```
-
-Four dependencies come with it, fetched the same way and needing nothing from
-you: [Fluxion Id](https://github.com/kisstp2006/fluxion-id) for the handle an
-entity is, [Fluxion Mem](https://github.com/kisstp2006/fluxion-mem) for the
-alignment a type-erased column is laid out with and the byte counts it reports,
-[Fluxion Data](https://github.com/kisstp2006/fluxion-data) for what a component
-may be and how one is written down, and
-[Fluxion Jobs](https://github.com/kisstp2006/fluxion-jobs) for running a query
-on more than one core.
-
-## Where it sits
-
-The fourth tier of the Fluxion licence ladder: `BSD-3-Clause`, the engine's own
-rung. Its dependencies are one tier-one library and three tier-two ones, which
-would put it on the third; its subject matter puts it here, because a world is
-not a subsystem an engine uses - it is what the engine is. That tier asks two
-things of what you ship: the copyright notice reproduced in the documentation,
-and that the project's name is not used to endorse what you made with it.
-
-## The tests
-
-Thirty-nine, and the ones that matter are about what happens between the
-pieces, because that is where an archetype design goes wrong: a row removed
-from the middle of a table while sixty-three others watch, an entity changing
-shape while its neighbours' rows shuffle under it, a handle to something dead
-that must not answer for whatever took its slot.
-
-Every parallel test runs twice, once with as many workers as the machine gives
-and once with none, and checks the two agree. The saving tests write a world
-with entities pointing at each other, load it into a fresh world, and check
-that every reference found the same new entity.
+| Folder | What is in it |
+| --- | --- |
+| `Code/Core/World/` | The C header (`fluxion_ecs.h`), the C3 module (`C3/`) and the C# layer (`Managed/Fluxion.Ecs/`). |
+| `Code/Core/World/Implementation/` | The core: schemas, the world and its tables, entities, queries, saving. |
+| `UnitTests/CoreTest/World/` | The C tests, the C3 and the C# tests. |
+| `Data/UnitTests/World/` | A world the Zig library saved, read and rebuilt by the tests. |
+| `Tools/Bench/` | The benchmark. |
 
 ## Build
 
 ```bash
-zig build test        # run the test suite, and build the wasm
-zig build example     # 100k entities on every core and on none, then saved
-zig build web         # the browser example into zig-out/web
-zig build bench       # timings; -- --out ecs.json writes them as fluxion-bench-v1
-zig build docs        # generate API documentation into zig-out/docs
+zig build test                    # the C API, a Zig library's world, and a wasm32 build
+zig build native                  # fluxion_ecs (shared) and fluxion_ecs_static
+zig build native -Dtarget=wasm32-freestanding
+zig build test-c3 -Dc3c=<c3c>     # the C3 module
+zig build test-managed            # the C# layer (.NET 10)
+zig build bench [-- --out ecs.json]
 ```
+
+The format's rules ([Fluxion Data](https://github.com/kisstp2006/fluxion-data))
+and the scheduler ([Fluxion Jobs](https://github.com/kisstp2006/fluxion-jobs))
+are compiled into the library: one library to link.
+
+The Zig API (`src/`) was replaced by this C core on 2026-12-07; a Zig program
+uses the C header (`@cImport` or `addTranslateC`). Versions up to 0.3 are the
+Zig library.
+
+## What is not here yet
+
+- **A system scheduler.** Systems are functions you call; nothing reads their
+  component access and runs the ones that do not conflict at the same time.
+  The parallelism here is inside one query, which is where most of it is.
+- **Relations and hierarchies.** A parent is an `entity` in a component, which
+  works and is not the same as a library that knows about trees.
+- **Change detection.** Nothing records which rows were written this frame.
 
 ## Licence
 
-`BSD-3-Clause`. See [LICENSE](LICENSE).
+Boost Software License 1.0. See [LICENSE](LICENSE).

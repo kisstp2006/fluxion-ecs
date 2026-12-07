@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: BSL-1.0
+namespace Fluxion.Ecs;
+
+/// <summary>What a call into the C core reports. The numbers are the C ABI's.</summary>
+public enum EcsStatus
+{
+    /// <summary>It worked.</summary>
+    Ok = 0,
+    /// <summary>The world's memory could not be had.</summary>
+    OutOfMemory = 1,
+    /// <summary>More component types than one world may know (1024).</summary>
+    TooManyComponents = 2,
+    /// <summary>The entity is not alive.</summary>
+    NoSuchEntity = 3,
+    /// <summary>A schema that does not parse or describes what a component may not be, a size that is not the
+    /// schema's, a component the world never gave, the same component twice in one set.</summary>
+    InvalidArgument = 4,
+    /// <summary>The bytes are not a saved world.</summary>
+    NotAWorld = 5,
+    /// <summary>A save of a version this build cannot read.</summary>
+    UnsupportedVersion = 6,
+    /// <summary>A component of this name has a different schema here than in the save.</summary>
+    ComponentChanged = 7,
+    /// <summary>The save has a component this world has not registered.</summary>
+    UnknownComponent = 8,
+    /// <summary>The save says something that cannot be true of itself.</summary>
+    Corrupt = 9,
+}
+
+/// <summary>A call into the world failed.</summary>
+public sealed class EcsException(EcsStatus status) : Exception(status switch
+{
+    EcsStatus.OutOfMemory => "out of memory",
+    EcsStatus.TooManyComponents => "more component types than one world may know",
+    EcsStatus.NoSuchEntity => "the entity is not alive",
+    EcsStatus.InvalidArgument => "invalid argument",
+    EcsStatus.NotAWorld => "not a saved world",
+    EcsStatus.UnsupportedVersion => "a save of a version this build cannot read",
+    EcsStatus.ComponentChanged => "a component's schema is not the one it was saved with",
+    EcsStatus.UnknownComponent => "the save has a component this world does not know",
+    EcsStatus.Corrupt => "the save is corrupt",
+    _ => $"fluxion_ecs status {(int)status}",
+})
+{
+    /// <summary>The core's status.</summary>
+    public EcsStatus Status { get; } = status;
+
+    internal static void Check(EcsStatus status)
+    {
+        if (status != EcsStatus.Ok) throw new EcsException(status);
+    }
+}
+
+/// <summary>An entity: an index and a generation, so a handle to one that died reads as dead for ever. The
+/// default value is no entity; a component field of this type is rewritten when a world is loaded.</summary>
+public readonly record struct Entity(ulong Value)
+{
+    /// <summary>No entity.</summary>
+    public static Entity None => default;
+
+    /// <summary>Whether this is no entity.</summary>
+    public bool IsNone => Value == 0;
+
+    /// <summary>The slot it lives in.</summary>
+    public uint Index => (uint)Value;
+
+    /// <summary>Which life of that slot it is.</summary>
+    public uint Generation => (uint)(Value >> 32);
+}
+
+/// <summary>What an entity switched off has on it, for every query to pass over. <see cref="Itself"/> says it
+/// was switched off itself rather than for being part of something switched off.</summary>
+[Component(Name = "World.Inactive", Schema = "struct{itself:bool}")]
+public struct Inactive
+{
+    /// <summary>Switched off itself.</summary>
+    public bool Itself;
+}
+
+/// <summary>What the world remembers about a component type.</summary>
+public readonly record struct ComponentInfo(string Name, ulong Fingerprint, int Size, int Alignment, ushort Other, bool Disabled);
+
+/// <summary>How much a world holds.</summary>
+public readonly record struct WorldStats(long Entities, long Archetypes, long Components, long ColumnBytes);
+
+/// <summary>Names a component type, or gives its schema outright, instead of what <see cref="World"/> makes of the
+/// struct: the full type name, and a schema from its fields in order.</summary>
+[AttributeUsage(AttributeTargets.Struct)]
+public sealed class ComponentAttribute : Attribute
+{
+    /// <summary>What a save is keyed on: unique in the program, stable across runs.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The schema in Fluxion Data's grammar, with <c>entity</c>.</summary>
+    public string? Schema { get; init; }
+}
