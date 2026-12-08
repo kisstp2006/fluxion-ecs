@@ -311,6 +311,29 @@ public sealed unsafe class World : IDisposable
     /// <summary>Every set of components any entity has had.</summary>
     public int ArchetypeCount => (int)Native.ArchetypeCount(Core);
 
+    /// <summary>The entities of table <paramref name="archetype"/>, from 0 to <see cref="ArchetypeCount"/>, in their
+    /// rows: every living entity is in one table, so the tables together are the whole world. Good until the world
+    /// next changes shape.</summary>
+    public ReadOnlySpan<EntityId> EntitiesIn(int archetype)
+    {
+        var info = ArchetypeInfoOf(archetype);
+        return new(info.Entities, (int)info.Count);
+    }
+
+    /// <summary>The components every entity of table <paramref name="archetype"/> has.</summary>
+    public ReadOnlySpan<ushort> ComponentsOf(int archetype)
+    {
+        var info = ArchetypeInfoOf(archetype);
+        return new(info.Ids, (int)info.IdCount);
+    }
+
+    private Native.ArchetypeInfo ArchetypeInfoOf(int archetype)
+    {
+        Native.ArchetypeInfo info;
+        EcsException.Check(Native.ArchetypeInfoOf(Core, (uint)archetype, &info));
+        return info;
+    }
+
     /// <summary>How much the world holds.</summary>
     public WorldStats Stats
     {

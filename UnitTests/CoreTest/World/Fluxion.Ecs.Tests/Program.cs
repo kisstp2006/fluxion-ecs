@@ -150,6 +150,11 @@ static class Program
         Check(world.Count == 1000 && world.ArchetypeCount == 1, "one table");
         Check(world.Get<Position>(made[700]).Y == -700 && world.Get<Health>(made[701]).Regenerating == false, "every value in place");
         Check(world.Query<Health, Position>().Count() == 1000, "a query over them");
+        world.Spawn(new Velocity(1, 1));
+        var everyone = 0;
+        for (var table = 0; table < world.ArchetypeCount; table++) everyone += world.EntitiesIn(table).Length;
+        Check(everyone == 1001 && world.EntitiesIn(0)[700] == made[700], "the tables together are the whole world");
+        Check(world.ComponentsOf(0).Length == 2 && world.ComponentsOf(0).Contains(world.Id<Health>()), "a table's components");
     }
 
     static void Queries()
