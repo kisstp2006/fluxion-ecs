@@ -15,6 +15,7 @@ fx_ecs_status fx_ecs_world_create(fx_ecs_world **out) {
     if (!w) return FX_ECS_OUT_OF_MEMORY;
     w->first_free = FX_ID_END;
     w->inactive = FX_ECS_NO_COMPONENT;
+    w->table_size = sizeof(ecs_archetype);
     *out = w;
     return FX_ECS_OK;
 }
@@ -197,7 +198,8 @@ void ecs_sort(fx_ecs_component *ids, uint32_t count) {
 static uintptr_t align_up(uintptr_t at, uint32_t alignment) { return (at + alignment - 1) & ~(uintptr_t)(alignment - 1); }
 
 /* The bytes a table's headers take: its columns, then its ids. */
-static size_t header_of(uint32_t count) { return (count ? count : 1) * (sizeof(ecs_column) + sizeof(fx_ecs_component)); }
+/* The columns' headers, then the ids and FX_ECS_NO_COMPONENT after them. */
+static size_t header_of(uint32_t count) { return (count ? count : 1) * sizeof(ecs_column) + (count + 1) * sizeof(fx_ecs_component); }
 
 /* Room for `more` rows past count, in every column. A table is one block:
  * the columns' headers and the ids, then the entities, then each column at
@@ -255,6 +257,8 @@ fx_ecs_status ecs_archetype_of(fx_ecs_world *w, const fx_ecs_component *sorted, 
     if (!a.columns) return FX_ECS_OUT_OF_MEMORY;
     a.ids = (fx_ecs_component *)(a.columns + (count ? count : 1));
     if (count) memcpy(a.ids, sorted, count * sizeof *sorted);
+    /* Above every id: a reader going through them stops here without counting. */
+    a.ids[count] = FX_ECS_NO_COMPONENT;
     for (uint32_t i = 0; i < count; i++) {
         const ecs_schema *s = w->components[sorted[i]].schema;
         /* A tag's column holds nothing, somewhere: a pointer that is not NULL. */

@@ -258,3 +258,7 @@ bool fx_ecs_is_active(const fx_ecs_world *w, fx_ecs_entity e) {
     const ecs_slot *slot = ecs_slot_of(w, e);
     return slot && !slot_has(w, slot, w->inactive);
 }
+
+const fx_ecs_view *fx_ecs_view_of(const fx_ecs_world *w) {
+    return (const fx_ecs_view *)w;
+}

@@ -64,7 +64,7 @@
 extern "C" {
 #endif
 
-#define FX_ECS_ABI_VERSION 2u
+#define FX_ECS_ABI_VERSION 3u
 
 typedef enum fx_ecs_status {
     FX_ECS_OK = 0,
@@ -294,6 +294,48 @@ FX_ECS_API void *fx_ecs_get_even_disabled(const fx_ecs_world *world, fx_ecs_enti
 FX_ECS_API bool fx_ecs_has(const fx_ecs_world *world, fx_ecs_entity entity, fx_ecs_component id);
 /* Alive and without an inactive on it. */
 FX_ECS_API bool fx_ecs_is_active(const fx_ecs_world *world, fx_ecs_entity entity);
+
+/* ---- Reading in place --------------------------------------------------- */
+
+/* An entity's slot: its generation (never 0), whether it is taken (1) or
+ * free (0), and its row in its table. */
+typedef struct fx_ecs_slot {
+    uint32_t generation, occupied, row, table;
+} fx_ecs_slot;
+
+/* A table's column: its first row's bytes, and how far apart rows are. */
+typedef struct fx_ecs_column {
+    uint8_t *bytes;
+    uint32_t stride, alignment;
+} fx_ecs_column;
+
+/* How every table starts: its sorted ids, followed by FX_ECS_NO_COMPONENT,
+ * which is above them all, how many there are, and a column for each, in the
+ * same order. */
+typedef struct fx_ecs_table_head {
+    const fx_ecs_component *ids;
+    uint32_t id_count;
+    const fx_ecs_column *columns;
+} fx_ecs_table_head;
+
+/* What fx_ecs_is_alive, fx_ecs_get, fx_ecs_count and fx_ecs_structure read,
+ * for a binding that would rather read it itself than call each time: the
+ * world's own fields, at an address that stays put while it lives, kept up to
+ * date by the world. What slots and tables point at moves when the world
+ * changes shape, so a reader reads them again each time. An entity is alive
+ * when its index is below the slot count and its slot is taken with its
+ * generation (so FX_ECS_NONE never is); its component is the column at the
+ * id's place among its table's ids, at its row, the table being table_size
+ * bytes on from the one before. Nothing here is written by a reader. */
+typedef struct fx_ecs_view {
+    const fx_ecs_slot *slots;
+    size_t slot_count;
+    const void *tables;
+    size_t live;
+    uint64_t structure;
+    uint32_t table_size;
+} fx_ecs_view;
+FX_ECS_API const fx_ecs_view *fx_ecs_view_of(const fx_ecs_world *world);
 
 /* ---- Queries ------------------------------------------------------------ */
 

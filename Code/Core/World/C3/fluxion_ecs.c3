@@ -37,7 +37,7 @@ module fluxion::ecs;
 
 // ------------------------------------------------------------------- C ABI
 
-const uint ABI_VERSION = 2;
+const uint ABI_VERSION = 3;
 
 <* index in the low 32 bits, generation in the high; 0 is none. *>
 typedef Entity = ulong;
@@ -362,6 +362,43 @@ extern fn void* World.get_even_disabled_raw(self, Entity e, Component id) @cname
 macro World.get(self, $Type, Entity e, Component id) => ($Type*)self.get_raw(e, id);
 macro World.get_even_disabled(self, $Type, Entity e, Component id) => ($Type*)self.get_even_disabled_raw(e, id);
 extern fn bool World.has(self, Entity e, Component id) @cname("fx_ecs_has");
+
+<* An entity's slot, as fx_ecs_view hands it out. *>
+struct Slot
+{
+	uint generation;
+	uint occupied;
+	uint row;
+	uint table;
+}
+
+<* A table's column, as fx_ecs_view hands it out. *>
+struct Column
+{
+	char* bytes;
+	uint stride;
+	uint alignment;
+}
+
+<* How every table starts, as fx_ecs_view hands it out. *>
+struct TableHead
+{
+	Component* ids;
+	uint id_count;
+	Column* columns;
+}
+
+<* What `is_alive`, `get_raw`, `count` and `structure` read, the world's own fields, for a binding that reads them itself: see fx_ecs_view. *>
+struct View
+{
+	Slot* slots;
+	usz slot_count;
+	void* tables;
+	usz live;
+	ulong structure;
+	uint table_size;
+}
+extern fn View* World.view_of(self) @cname("fx_ecs_view_of");
 <* Alive and not switched off. *>
 extern fn bool World.is_active(self, Entity e) @cname("fx_ecs_is_active");
 

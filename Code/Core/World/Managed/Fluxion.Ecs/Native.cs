@@ -5,12 +5,13 @@ using System.Runtime.InteropServices;
 namespace Fluxion.Ecs;
 
 /// <summary>The C core's API, as Code/Core/World/fluxion_ecs.h declares it, and the scheduler the same library
-/// carries (fluxion_jobs.h).</summary>
+/// carries (fluxion_jobs.h). The calls that only read, return at once and never call back skip the GC transition,
+/// which would cost more than they do.</summary>
 internal static unsafe partial class Native
 {
     private const string Library = "fluxion_ecs";
 
-    internal const uint AbiVersion = 2;
+    internal const uint AbiVersion = 3;
     internal const int MaxTerms = 16;
     internal const uint QueryAll = 1;
 
@@ -79,6 +80,46 @@ internal static unsafe partial class Native
         internal nuint First;
     }
 
+    /// <summary>fx_ecs_slot: an entity's slot.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Slot
+    {
+        internal uint Generation;
+        internal uint Occupied;
+        internal uint Row;
+        internal uint Table;
+    }
+
+    /// <summary>fx_ecs_column: a table's column.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Column
+    {
+        internal byte* Bytes;
+        internal uint Stride;
+        internal uint Alignment;
+    }
+
+    /// <summary>fx_ecs_view: the world's own fields that are read in place rather than asked for.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct View
+    {
+        internal Slot* Slots;
+        internal nuint SlotCount;
+        internal byte* Tables;
+        internal nuint Live;
+        internal ulong Structure;
+        internal uint TableSize;
+    }
+
+    /// <summary>fx_ecs_table_head: how every table starts.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TableHead
+    {
+        internal ushort* Ids;
+        internal uint IdCount;
+        internal Column* Columns;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct ArchetypeInfo
     {
@@ -95,6 +136,7 @@ internal static unsafe partial class Native
     }
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_abi_version")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint AbiVersionOf();
 
@@ -115,6 +157,7 @@ internal static unsafe partial class Native
     internal static partial ushort Find(void* world, byte* name, nuint length);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_component_count")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint ComponentCount(void* world);
 
@@ -123,6 +166,7 @@ internal static unsafe partial class Native
     internal static partial EcsStatus ComponentInfoOf(void* world, ushort id, ComponentInfo* info);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_inactive_id")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial EcsStatus InactiveId(void* world, ushort* id);
 
@@ -143,21 +187,9 @@ internal static unsafe partial class Native
     internal static partial EcsStatus SpawnMany(void* world, ushort* ids, void** columns, nuint count, nuint n, EntityId* entities);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_despawn")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial void Despawn(void* world, EntityId entity);
-
-    [LibraryImport(Library, EntryPoint = "fx_ecs_is_alive")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool IsAlive(void* world, EntityId entity);
-
-    [LibraryImport(Library, EntryPoint = "fx_ecs_count")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial nuint Count(void* world);
-
-    [LibraryImport(Library, EntryPoint = "fx_ecs_structure")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial ulong Structure(void* world);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_add")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -172,37 +204,38 @@ internal static unsafe partial class Native
     internal static partial EcsStatus SetEnabled(void* world, EntityId entity, ushort id, [MarshalAs(UnmanagedType.U1)] bool on);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_is_disabled")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [return: MarshalAs(UnmanagedType.U1)]
     internal static partial bool IsDisabled(void* world, EntityId entity, ushort id);
 
-    [LibraryImport(Library, EntryPoint = "fx_ecs_get")]
+    [LibraryImport(Library, EntryPoint = "fx_ecs_view_of")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial void* Get(void* world, EntityId entity, ushort id);
+    internal static partial View* ViewOf(void* world);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_get_even_disabled")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial void* GetEvenDisabled(void* world, EntityId entity, ushort id);
-
-    [LibraryImport(Library, EntryPoint = "fx_ecs_is_active")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool IsActive(void* world, EntityId entity);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_query_init")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial EcsStatus QueryInit(void* world, ushort* ids, nuint count, uint flags, Query* query);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_query_next")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [return: MarshalAs(UnmanagedType.U1)]
     internal static partial bool QueryNext(Query* query, Chunk* chunk);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_query_count")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial nuint QueryCount(Query* query);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_chunk_optional")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial void* ChunkOptional(void* world, Chunk* chunk, ushort id);
 
@@ -211,10 +244,12 @@ internal static unsafe partial class Native
     internal static partial EcsStatus Each(Query* query, void* jobs, nuint grain, delegate* unmanaged[Cdecl]<void*, Chunk*, void> fn, void* context);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_archetype_count")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint ArchetypeCount(void* world);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_archetype_info_of")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial EcsStatus ArchetypeInfoOf(void* world, uint archetype, ArchetypeInfo* info);
 
@@ -257,6 +292,7 @@ internal static unsafe partial class Native
     internal static partial void JobsDestroy(void* jobs);
 
     [LibraryImport(Library, EntryPoint = "fx_jobs_worker_count")]
+    [SuppressGCTransition]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint JobsWorkerCount(void* jobs);
 }

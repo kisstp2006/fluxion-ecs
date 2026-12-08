@@ -217,6 +217,15 @@ the caller's own. A save writes a column a value type at a time
 through Fluxion Data's integer runs, and reserves the bytes a column can take
 once.
 
+A binding reads without a call: `fx_ecs_view_of` hands out the start of the
+world itself - its slots, its tables, its entity count and its structure
+count - which the world keeps up to date. The C# layer's `Find`, `IsAlive`,
+`Has`, `Count` and `Structure` read it in place: an entity is alive when one
+64-bit word of its slot is its generation and the taken flag, and a table's
+sorted ids end in `FX_ECS_NO_COMPONENT`, so a reader walks them without a
+count. A component read by entity in C# this way costs about 3.5 ns, against
+3.7 ns for the Zig engine's `world.get`, both pinned to one core.
+
 ## Layout
 
 | Folder | What is in it |

@@ -88,7 +88,7 @@ static class Program
     static void Schemas()
     {
         using var world = new World();
-        Check(World.AbiVersion == 2 && Unsafe.SizeOf<EntityId>() == 8, "the ABI");
+        Check(World.AbiVersion == 3 && Unsafe.SizeOf<EntityId>() == 8, "the ABI");
         var info = world.InfoOf(world.Id<Health>());
         Check(info.Name == "Program.Health" && info.Size == 4 && info.Alignment == 2 && !info.Disabled, "a type's name and layout");
         Check(world.Id<Health>() == world.Id<Health>() && world.Find("Program.Health") == world.Id<Health>(), "the same id again");

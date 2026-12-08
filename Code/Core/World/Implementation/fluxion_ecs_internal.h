@@ -73,7 +73,7 @@ typedef struct ecs_column {
 /* Every entity with exactly this set of components: one row each, the rows of
  * every column lined up, one capacity for them all. */
 typedef struct ecs_archetype {
-    fx_ecs_component *ids; /* sorted */
+    fx_ecs_component *ids; /* sorted, FX_ECS_NO_COMPONENT after them */
     uint32_t id_count;
     ecs_column *columns;
     fx_ecs_entity *entities;
@@ -93,9 +93,29 @@ typedef struct ecs_slot {
     uint32_t generation, occupied, row, archetype;
 } ecs_slot;
 
+/* fx_ecs_view hands these out as the header's slots, columns and tables. */
+_Static_assert(sizeof(ecs_slot) == sizeof(fx_ecs_slot) && offsetof(ecs_slot, generation) == offsetof(fx_ecs_slot, generation) &&
+                   offsetof(ecs_slot, occupied) == offsetof(fx_ecs_slot, occupied) && offsetof(ecs_slot, row) == offsetof(fx_ecs_slot, row) &&
+                   offsetof(ecs_slot, archetype) == offsetof(fx_ecs_slot, table),
+               "a slot as the header has it");
+_Static_assert(sizeof(ecs_column) == sizeof(fx_ecs_column) && offsetof(ecs_column, bytes) == offsetof(fx_ecs_column, bytes) &&
+                   offsetof(ecs_column, stride) == offsetof(fx_ecs_column, stride),
+               "a column as the header has it");
+_Static_assert(offsetof(ecs_archetype, ids) == offsetof(fx_ecs_table_head, ids) &&
+                   offsetof(ecs_archetype, id_count) == offsetof(fx_ecs_table_head, id_count) &&
+                   offsetof(ecs_archetype, columns) == offsetof(fx_ecs_table_head, columns),
+               "a table starts as the header has it");
+
 struct fx_ecs_world {
+    /* fx_ecs_view, in place: see the asserts after. */
     ecs_slot *slots;
-    size_t slot_count, slot_capacity, live;
+    size_t slot_count;
+    ecs_archetype *archetypes;
+    size_t live;
+    uint64_t structure;
+    uint32_t table_size;
+
+    size_t slot_capacity;
     uint32_t first_free;
 
     ecs_component *components;
@@ -103,18 +123,25 @@ struct fx_ecs_world {
     uint32_t *by_name; /* open addressing: component id + 1, 0 empty */
     uint32_t by_name_capacity;
 
-    ecs_archetype *archetypes;
     uint32_t archetype_count, archetype_capacity;
     uint32_t *by_signature; /* open addressing: archetype + 1, 0 empty */
     uint32_t by_signature_capacity;
 
     fx_ecs_component inactive;
-    uint64_t structure;
 
     /* fx_ecs_each's pieces, kept for the next pass. */
     fx_ecs_chunk *pieces;
     size_t piece_capacity;
 };
+
+/* A world starts with what fx_ecs_view_of hands out. */
+_Static_assert(offsetof(fx_ecs_world, slots) == offsetof(fx_ecs_view, slots) &&
+                   offsetof(fx_ecs_world, slot_count) == offsetof(fx_ecs_view, slot_count) &&
+                   offsetof(fx_ecs_world, archetypes) == offsetof(fx_ecs_view, tables) &&
+                   offsetof(fx_ecs_world, live) == offsetof(fx_ecs_view, live) &&
+                   offsetof(fx_ecs_world, structure) == offsetof(fx_ecs_view, structure) &&
+                   offsetof(fx_ecs_world, table_size) == offsetof(fx_ecs_view, table_size),
+               "a world as the header's view has it");
 
 /* The slots as fluxion-id's table sees them, to call its inline functions. */
 static inline fx_id_table ecs_table(const fx_ecs_world *w) {

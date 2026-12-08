@@ -888,6 +888,43 @@ static void the_zig_librarys_world(const char *path) {
     }
 }
 
+/* ---- Reading in place ----------------------------------------------------- */
+
+/* What fx_ecs_view says, followed by hand as a binding would. */
+static void *read_in_place(const fx_ecs_view *v, fx_ecs_entity e, fx_ecs_component id) {
+    uint32_t index = (uint32_t)e, generation = (uint32_t)(e >> 32);
+    if (!generation || index >= v->slot_count) return NULL;
+    const fx_ecs_slot *slot = &v->slots[index];
+    if (slot->generation != generation || !slot->occupied) return NULL;
+    const fx_ecs_table_head *table = (const fx_ecs_table_head *)((const uint8_t *)v->tables + (size_t)slot->table * v->table_size);
+    for (uint32_t at = 0; at < table->id_count; at++)
+        if (table->ids[at] == id) return table->columns[at].bytes + (size_t)slot->row * table->columns[at].stride;
+    return NULL;
+}
+
+static void the_view_finds_what_get_finds(void) {
+    fx_ecs_world *w = open_world();
+    /* Taken before anything is spawned: it follows the world as it grows. */
+    const fx_ecs_view *r = fx_ecs_view_of(w);
+    fx_ecs_entity made[64];
+    for (int i = 0; i < 64; i++) made[i] = i % 3 ? SPAWN(w, POS(i, -i), VEL(1, 2)) : SPAWN(w, HP(i, 1));
+    fx_ecs_despawn(w, made[7]);
+    FX_CHECK(ADD(w, made[8], HP(8, 2)) == FX_ECS_OK);
+    for (int i = 0; i < 64; i++) {
+        for (int which = POSITION; which <= HEALTH; which++)
+            FX_CHECK(read_in_place(r, made[i], id_of(w, which)) == fx_ecs_get(w, made[i], id_of(w, which)));
+    }
+    FX_CHECK(!read_in_place(r, made[7], id_of(w, POSITION)) && !read_in_place(r, FX_ECS_NONE, id_of(w, POSITION)));
+    FX_CHECK(((Position *)read_in_place(r, made[10], id_of(w, POSITION)))->x == 10.0f);
+    FX_CHECK(r->live == fx_ecs_count(w) && r->structure == fx_ecs_structure(w));
+    /* Every table's ids end in FX_ECS_NO_COMPONENT, the empty one's too. */
+    for (uint32_t t = 0; t < fx_ecs_archetype_count(w); t++) {
+        const fx_ecs_table_head *table = (const fx_ecs_table_head *)((const uint8_t *)r->tables + t * r->table_size);
+        FX_CHECK(table->ids[table->id_count] == FX_ECS_NO_COMPONENT);
+    }
+    fx_ecs_world_destroy(w);
+}
+
 int main(int argc, char **argv) {
     types_lay_out_as_c_does();
     many_component_types();
@@ -914,6 +951,7 @@ int main(int argc, char **argv) {
     a_component_whose_fields_changed_is_refused();
     an_empty_world_loads_empty();
     the_world_says_what_it_holds();
+    the_view_finds_what_get_finds();
     FX_REQUIRE(argc > 1);
     the_zig_librarys_world(argv[1]);
     return fx_test_result("fluxion_ecs.h");
