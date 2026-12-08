@@ -91,6 +91,8 @@ pub fn build(b: *std.Build) void {
     publish.addFileArg(b.path(test_dir ++ "Fluxion.Ecs.Tests/Fluxion.Ecs.Tests.csproj"));
     publish.addDirectoryArg2(shared.getEmittedBin().dirname(), .{ .prefix = "--property:FluxionEcsNativeDir=", .make_absolute = true });
     const published = publish.addOutputDirectoryArg2("aot", .{ .prefix = "--output=", .make_absolute = true });
+    // Zig sees only the project file, not the C# beside it: dotnet decides what changed.
+    publish.has_side_effects = true;
     const run_aot = std.Build.Step.Run.create(b, "run the C# tests ahead of time");
     run_aot.addFileArg(published.path(b, if (target.result.os.tag == .windows) "Fluxion.Ecs.Tests.exe" else "Fluxion.Ecs.Tests"));
     run_aot.addFileArg(b.path("Data/UnitTests/World/zig_world.fxwd"));

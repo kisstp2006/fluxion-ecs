@@ -43,6 +43,10 @@ using var jobs = new Scheduler();
 world.Query<Position, Velocity>().Each(jobs, 1024, chunk => Move(chunk, delta));
 ```
 
+A query to keep in a field is `world.Prepare<Position, Velocity>()`: its ids
+are looked up once, and each `foreach` over it starts a pass from them,
+allocating nothing. In C# an entity is an `EntityId`.
+
 The C3 module (`import fluxion::ecs;`) is the same calls as methods on
 `ecs::World`, with `world.component(Position, "Position")` describing the
 struct from its own fields at compile time and `chunk.column(Position, 0)` a

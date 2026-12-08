@@ -28,7 +28,7 @@ static class Program
     [Component] internal struct Position(float x, float y) { public float X = x, Y = y; }
     [Component] internal struct Velocity(float x, float y) { public float X = x, Y = y; }
     [Component] internal struct Health(ushort points, bool regenerating = false) { public ushort Points = points; public bool Regenerating = regenerating; }
-    [Component] internal struct Owner(Entity entity, uint since) { public Entity Entity = entity; public uint Since = since; }
+    [Component] internal struct Owner(EntityId entity, uint since) { public EntityId Entity = entity; public uint Since = since; }
     [Component] internal struct Marked;
 
 #pragma warning disable CS0649 // only their layout is looked at
@@ -40,7 +40,7 @@ static class Program
         public Mood Mood;
         public fixed byte Code[3];
         public Four Corners;
-        public Entity Target { get; set; }
+        public EntityId Target { get; set; }
         public Position At;
         public Half Small;
         public Int128 Huge;
@@ -88,7 +88,7 @@ static class Program
     static void Schemas()
     {
         using var world = new World();
-        Check(World.AbiVersion == 2 && Unsafe.SizeOf<Entity>() == 8, "the ABI");
+        Check(World.AbiVersion == 2 && Unsafe.SizeOf<EntityId>() == 8, "the ABI");
         var info = world.InfoOf(world.Id<Health>());
         Check(info.Name == "Program.Health" && info.Size == 4 && info.Alignment == 2 && !info.Disabled, "a type's name and layout");
         Check(world.Id<Health>() == world.Id<Health>() && world.Find("Program.Health") == world.Id<Health>(), "the same id again");
@@ -118,7 +118,7 @@ static class Program
         world.Get<Position>(e).Y = 5;
         Check(world.Get<Position>(e).Y == 5, "written through the reference");
 
-        var made = new Entity[32];
+        var made = new EntityId[32];
         for (var i = 0; i < made.Length; i++) made[i] = world.Spawn(new Position(i, 0), new Health((ushort)i));
         for (var i = 0; i < made.Length; i += 2) world.Add(made[i], new Velocity(i * 2, 0));
         var kept = true;
@@ -145,7 +145,7 @@ static class Program
         var at = new Position[1000];
         var health = new Health[1000];
         for (var i = 0; i < at.Length; i++) (at[i], health[i]) = (new Position(i, -i), new Health((ushort)i, i % 2 == 0));
-        var made = new Entity[1000];
+        var made = new EntityId[1000];
         world.SpawnMany<Position, Health>(at, health, made);
         Check(world.Count == 1000 && world.ArchetypeCount == 1, "one table");
         Check(world.Get<Position>(made[700]).Y == -700 && world.Get<Health>(made[701]).Regenerating == false, "every value in place");
@@ -180,6 +180,44 @@ static class Program
         }
         Check(t == world.Id<Marked>(), "the tag's id");
         Check(Fails(() => world.Query([world.Id<Position>(), world.Id<Position>()])) == EcsStatus.InvalidArgument, "the same component twice");
+    }
+
+    static void Prepared()
+    {
+        using var world = new World();
+        for (var i = 0; i < 10; i++) world.Spawn(new Position(i, 0), new Velocity(1, 0));
+        var moving = world.Prepare<Position, Velocity>();
+        Check(moving.World == world && moving.Count() == 10, "a prepared query counts");
+        for (var i = 0; i < 5; i++) world.Spawn(new Position(i, 0), new Velocity(1, 0), new Health(1));
+        Check(moving.Count() == 15, "it sees a table made after it");
+
+        static void Move(PreparedQuery query)
+        {
+            foreach (var chunk in query)
+            {
+                var at = chunk.Column<Position>(0);
+                var speed = chunk.Column<Velocity>(1);
+                for (var row = 0; row < at.Length; row++) at[row].X += speed[row].X;
+            }
+        }
+        Move(moving);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var pass = 0; pass < 100; pass++) Move(moving);
+        Check(GC.GetAllocatedBytesForCurrentThread() == before, "a pass allocates nothing");
+        var sum = 0f;
+        foreach (var chunk in world.Query<Position>()) foreach (var at in chunk.Column<Position>(0)) sum += at.X;
+        Check(sum == 45 + 10 + 15 * 101, "every pass moved every row");
+
+        var counted = 0L;
+        moving.Each(null, 4, chunk => Interlocked.Add(ref counted, chunk.Length));
+        Check(counted == 15, "each over a prepared query");
+        Check(world.Prepare<Position>().Count() == 15 && world.Prepare([world.Id<Health>()]).Count() == 5, "prepared from ids");
+
+        var gone = new World();
+        var kept = gone.Prepare<Position>();
+        gone.Dispose();
+        try { kept.Count(); Check(false, "a query of a world let go throws"); }
+        catch (ObjectDisposedException) { Check(true, "a query of a world let go throws"); }
     }
 
     static void Each()
@@ -242,7 +280,7 @@ static class Program
         using var world = new World();
         var captain = world.Spawn(new Health(200, true));
         for (var i = 0u; i < 5; i++) world.Spawn(new Position(i, 0), new Owner(captain, i));
-        world.Spawn(new Position(99, 0), new Owner(Entity.None, 0));
+        world.Spawn(new Position(99, 0), new Owner(EntityId.None, 0));
         world.Despawn(world.Spawn(new Position(-1, -1)));
         var bytes = world.Save();
 
@@ -273,7 +311,7 @@ static class Program
     [Component(Name = "fixture.Position")] internal struct ZPosition { public float x, y; }
     [Component(Name = "fixture.Velocity")] internal struct ZVelocity { public float x, y; }
     [Component(Name = "fixture.Health")] internal struct ZHealth { public ushort points; public bool regenerating; }
-    [Component(Name = "fixture.Escorting")] internal struct ZEscorting { public Entity leader; }
+    [Component(Name = "fixture.Escorting")] internal struct ZEscorting { public EntityId leader; }
     [Component(Name = "fixture.Marker")] internal struct ZMarker;
     internal struct Pair { public uint a; public short b; }
     [Component(Name = "fixture.Look")]
@@ -333,6 +371,7 @@ static class Program
         Entities();
         Many();
         Queries();
+        Prepared();
         Each();
         SwitchingOff();
         Saving();

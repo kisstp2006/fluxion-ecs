@@ -26,7 +26,16 @@ namespace Fluxion.Ecs;
 public sealed unsafe class World : IDisposable
 {
     private void* _core;
-    private readonly Dictionary<Type, ushort> _ids = [];
+    /// <summary>Each component type's id here plus one, at its <see cref="TypeSlot{T}"/>: 0 is not asked for yet.</summary>
+    private ushort[] _idBySlot = [];
+    private static int _nextTypeSlot;
+
+    /// <summary>A component type's place in every world's id table, the same in all of them: finding its id is an
+    /// array read, not a lookup by type.</summary>
+    private static class TypeSlot<T> where T : unmanaged
+    {
+        internal static readonly int Value = Interlocked.Increment(ref _nextTypeSlot) - 1;
+    }
 
     /// <summary>The version of the C ABI the library speaks.</summary>
     public static uint AbiVersion => Native.AbiVersionOf();
@@ -70,16 +79,26 @@ public sealed unsafe class World : IDisposable
     }
 
     /// <summary>The id <typeparamref name="T"/> has here, registered the first time it is asked for.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ushort Id<T>() where T : unmanaged
     {
-        if (_ids.TryGetValue(typeof(T), out var id)) return id;
+        var slot = TypeSlot<T>.Value;
+        var known = _idBySlot;
+        return (uint)slot < (uint)known.Length && known[slot] != 0 ? (ushort)(known[slot] - 1) : FirstId<T>(slot);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ushort FirstId<T>(int slot) where T : unmanaged
+    {
+        ushort id;
         if (typeof(T) == typeof(Inactive)) id = InactiveId();
         else if (ComponentType<T>.Schema is not { } schema)
             throw new InvalidOperationException($"{typeof(T)} is not a component: mark it [Component] for Fluxion.Ecs.Generators to describe");
         else id = ComponentType<T>.IsTag
             ? Register(ComponentType<T>.Name!, schema)
             : Register(ComponentType<T>.Name!, schema, Unsafe.SizeOf<T>(), AlignmentOf<T>());
-        _ids[typeof(T)] = id;
+        if (slot >= _idBySlot.Length) Array.Resize(ref _idBySlot, Math.Max(slot + 1, _idBySlot.Length * 2));
+        _idBySlot[slot] = (ushort)(id + 1);
         return id;
     }
 
@@ -132,19 +151,19 @@ public sealed unsafe class World : IDisposable
     // ---- Entities -----------------------------------------------------------------------------
 
     /// <summary>A new entity with no components.</summary>
-    public Entity Spawn()
+    public EntityId Spawn()
     {
-        Entity e;
+        EntityId e;
         EcsException.Check(Native.Spawn(Core, &e));
         return e;
     }
 
     /// <summary>A new entity with these components, put straight into its final table: values[i] is the value
     /// of ids[i].</summary>
-    public Entity Spawn(ReadOnlySpan<ushort> ids, ReadOnlySpan<nint> values)
+    public EntityId Spawn(ReadOnlySpan<ushort> ids, ReadOnlySpan<nint> values)
     {
         if (ids.Length != values.Length) throw new ArgumentException("one value for each component");
-        Entity e;
+        EntityId e;
         fixed (ushort* i = ids)
         fixed (nint* v = values)
             EcsException.Check(Native.SpawnWith(Core, i, (void**)v, (nuint)ids.Length, &e));
@@ -152,40 +171,40 @@ public sealed unsafe class World : IDisposable
     }
 
     /// <summary>A new entity with one component.</summary>
-    public Entity Spawn<T1>(T1 a) where T1 : unmanaged => Spawn([Id<T1>()], [(nint)(&a)]);
+    public EntityId Spawn<T1>(T1 a) where T1 : unmanaged => Spawn([Id<T1>()], [(nint)(&a)]);
 
     /// <summary>A new entity with two components.</summary>
-    public Entity Spawn<T1, T2>(T1 a, T2 b) where T1 : unmanaged where T2 : unmanaged =>
+    public EntityId Spawn<T1, T2>(T1 a, T2 b) where T1 : unmanaged where T2 : unmanaged =>
         Spawn([Id<T1>(), Id<T2>()], [(nint)(&a), (nint)(&b)]);
 
     /// <summary>A new entity with three components.</summary>
-    public Entity Spawn<T1, T2, T3>(T1 a, T2 b, T3 c) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged =>
+    public EntityId Spawn<T1, T2, T3>(T1 a, T2 b, T3 c) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged =>
         Spawn([Id<T1>(), Id<T2>(), Id<T3>()], [(nint)(&a), (nint)(&b), (nint)(&c)]);
 
     /// <summary>A new entity with four components.</summary>
-    public Entity Spawn<T1, T2, T3, T4>(T1 a, T2 b, T3 c, T4 d) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged =>
+    public EntityId Spawn<T1, T2, T3, T4>(T1 a, T2 b, T3 c, T4 d) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged =>
         Spawn([Id<T1>(), Id<T2>(), Id<T3>(), Id<T4>()], [(nint)(&a), (nint)(&b), (nint)(&c), (nint)(&d)]);
 
     /// <summary>Many entities of one shape at once: columns[i] holds the values of ids[i], all of one length
     /// (empty: the values are left zero), and <paramref name="entities"/>, when not empty, gets them.</summary>
-    public void SpawnMany(ReadOnlySpan<ushort> ids, ReadOnlySpan<nint> columns, int count, Span<Entity> entities = default)
+    public void SpawnMany(ReadOnlySpan<ushort> ids, ReadOnlySpan<nint> columns, int count, Span<EntityId> entities = default)
     {
         if ((columns.Length != 0 && columns.Length != ids.Length) || (entities.Length != 0 && entities.Length < count) || count < 0)
             throw new ArgumentException("a column for each component, and room for every entity");
         fixed (ushort* i = ids)
         fixed (nint* c = columns)
-        fixed (Entity* e = entities)
+        fixed (EntityId* e = entities)
             EcsException.Check(Native.SpawnMany(Core, i, columns.Length != 0 ? (void**)c : null, (nuint)ids.Length, (nuint)count, entities.Length != 0 ? e : null));
     }
 
     /// <summary>As many entities as <paramref name="a"/> has values, each with one of them.</summary>
-    public void SpawnMany<T1>(ReadOnlySpan<T1> a, Span<Entity> entities = default) where T1 : unmanaged
+    public void SpawnMany<T1>(ReadOnlySpan<T1> a, Span<EntityId> entities = default) where T1 : unmanaged
     {
         fixed (T1* pa = a) SpawnMany([Id<T1>()], [(nint)pa], a.Length, entities);
     }
 
     /// <summary>As many entities as the spans have values, the i-th with a[i] and b[i].</summary>
-    public void SpawnMany<T1, T2>(ReadOnlySpan<T1> a, ReadOnlySpan<T2> b, Span<Entity> entities = default) where T1 : unmanaged where T2 : unmanaged
+    public void SpawnMany<T1, T2>(ReadOnlySpan<T1> a, ReadOnlySpan<T2> b, Span<EntityId> entities = default) where T1 : unmanaged where T2 : unmanaged
     {
         if (a.Length != b.Length) throw new ArgumentException("columns of one length");
         fixed (T1* pa = a)
@@ -194,7 +213,7 @@ public sealed unsafe class World : IDisposable
     }
 
     /// <summary>As many entities as the spans have values, the i-th with a[i], b[i] and c[i].</summary>
-    public void SpawnMany<T1, T2, T3>(ReadOnlySpan<T1> a, ReadOnlySpan<T2> b, ReadOnlySpan<T3> c, Span<Entity> entities = default)
+    public void SpawnMany<T1, T2, T3>(ReadOnlySpan<T1> a, ReadOnlySpan<T2> b, ReadOnlySpan<T3> c, Span<EntityId> entities = default)
         where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
     {
         if (a.Length != b.Length || a.Length != c.Length) throw new ArgumentException("columns of one length");
@@ -205,13 +224,13 @@ public sealed unsafe class World : IDisposable
     }
 
     /// <summary>Takes an entity and everything on it out of the world. Gone already: nothing.</summary>
-    public void Despawn(Entity entity) => Native.Despawn(Core, entity);
+    public void Despawn(EntityId entity) => Native.Despawn(Core, entity);
 
     /// <summary>Whether the entity is alive.</summary>
-    public bool IsAlive(Entity entity) => Native.IsAlive(Core, entity);
+    public bool IsAlive(EntityId entity) => Native.IsAlive(Core, entity);
 
     /// <summary>Alive and not switched off.</summary>
-    public bool IsActive(Entity entity) => Native.IsActive(Core, entity);
+    public bool IsActive(EntityId entity) => Native.IsActive(Core, entity);
 
     /// <summary>How many entities are alive.</summary>
     public long Count => (long)Native.Count(Core);
@@ -220,23 +239,23 @@ public sealed unsafe class World : IDisposable
     public ulong Structure => Native.Structure(Core);
 
     /// <summary>Puts <paramref name="value"/> on the entity; one it has already is overwritten where it is.</summary>
-    public void Add<T>(Entity entity, T value) where T : unmanaged => EcsException.Check(Native.Add(Core, entity, Id<T>(), &value));
+    public void Add<T>(EntityId entity, T value) where T : unmanaged => EcsException.Check(Native.Add(Core, entity, Id<T>(), &value));
 
     /// <summary>Takes a component off, switched on or off. One it has not got: nothing.</summary>
-    public void Remove<T>(Entity entity) where T : unmanaged => EcsException.Check(Native.Remove(Core, entity, Id<T>()));
+    public void Remove<T>(EntityId entity) where T : unmanaged => EcsException.Check(Native.Remove(Core, entity, Id<T>()));
 
     /// <summary>Switches a component off (invisible to Get, Has and queries) or back on, the value it was.</summary>
-    public void SetEnabled<T>(Entity entity, bool on) where T : unmanaged => EcsException.Check(Native.SetEnabled(Core, entity, Id<T>(), on));
+    public void SetEnabled<T>(EntityId entity, bool on) where T : unmanaged => EcsException.Check(Native.SetEnabled(Core, entity, Id<T>(), on));
 
     /// <summary>Whether the entity has the component switched off.</summary>
-    public bool IsDisabled<T>(Entity entity) where T : unmanaged => Native.IsDisabled(Core, entity, Id<T>());
+    public bool IsDisabled<T>(EntityId entity) where T : unmanaged => Native.IsDisabled(Core, entity, Id<T>());
 
     /// <summary>Whether the entity has the component, switched on.</summary>
-    public bool Has<T>(Entity entity) where T : unmanaged => Native.Get(Core, entity, Id<T>()) != null;
+    public bool Has<T>(EntityId entity) where T : unmanaged => Native.Get(Core, entity, Id<T>()) != null;
 
     /// <summary>The component on the entity, to read or write in place; good until the next structural change.
     /// Throws when it has none (or has it switched off).</summary>
-    public ref T Get<T>(Entity entity) where T : unmanaged
+    public ref T Get<T>(EntityId entity) where T : unmanaged
     {
         ref var found = ref Find<T>(entity);
         if (Unsafe.IsNullRef(ref found)) throw new KeyNotFoundException($"{entity} has no {typeof(T).Name}");
@@ -245,10 +264,10 @@ public sealed unsafe class World : IDisposable
 
     /// <summary><see cref="Get{T}"/>, or a null reference (<see cref="Unsafe.IsNullRef{T}(ref readonly T)"/>) when it
     /// has none.</summary>
-    public ref T Find<T>(Entity entity) where T : unmanaged => ref Unsafe.AsRef<T>(Native.Get(Core, entity, Id<T>()));
+    public ref T Find<T>(EntityId entity) where T : unmanaged => ref Unsafe.AsRef<T>(Native.Get(Core, entity, Id<T>()));
 
     /// <summary><see cref="Find{T}"/>, finding one switched off too.</summary>
-    public ref T FindEvenDisabled<T>(Entity entity) where T : unmanaged => ref Unsafe.AsRef<T>(Native.GetEvenDisabled(Core, entity, Id<T>()));
+    public ref T FindEvenDisabled<T>(EntityId entity) where T : unmanaged => ref Unsafe.AsRef<T>(Native.GetEvenDisabled(Core, entity, Id<T>()));
 
     // ---- Queries ------------------------------------------------------------------------------
 
@@ -268,6 +287,23 @@ public sealed unsafe class World : IDisposable
 
     /// <summary>Everything with all four.</summary>
     public Query Query<T1, T2, T3, T4>(bool all = false) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged =>
+        new(this, [Id<T1>(), Id<T2>(), Id<T3>(), Id<T4>()], all);
+
+    /// <summary>A query to keep in a field, over every table with all of <paramref name="ids"/>.</summary>
+    public PreparedQuery Prepare(scoped ReadOnlySpan<ushort> ids, bool all = false) => new(this, ids, all);
+
+    /// <summary>A query to keep in a field, over everything with <typeparamref name="T1"/>.</summary>
+    public PreparedQuery Prepare<T1>(bool all = false) where T1 : unmanaged => new(this, [Id<T1>()], all);
+
+    /// <summary>A query to keep in a field, over everything with both.</summary>
+    public PreparedQuery Prepare<T1, T2>(bool all = false) where T1 : unmanaged where T2 : unmanaged => new(this, [Id<T1>(), Id<T2>()], all);
+
+    /// <summary>A query to keep in a field, over everything with all three.</summary>
+    public PreparedQuery Prepare<T1, T2, T3>(bool all = false) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged =>
+        new(this, [Id<T1>(), Id<T2>(), Id<T3>()], all);
+
+    /// <summary>A query to keep in a field, over everything with all four.</summary>
+    public PreparedQuery Prepare<T1, T2, T3, T4>(bool all = false) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged =>
         new(this, [Id<T1>(), Id<T2>(), Id<T3>(), Id<T4>()], all);
 
     // ---- Tables -------------------------------------------------------------------------------

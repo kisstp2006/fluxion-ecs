@@ -15,7 +15,7 @@ public enum SchemaKind
     Int = 2,
     /// <summary>A float of 16, 32 or 64 bits.</summary>
     Float = 3,
-    /// <summary>An <see cref="Ecs.Entity"/>, rewritten when a world is loaded.</summary>
+    /// <summary>An <see cref="Ecs.EntityId"/>, rewritten when a world is loaded.</summary>
     Entity = 4,
     /// <summary>A tag below the number of members, which are worth 0, 1, 2...</summary>
     Enum = 5,
@@ -74,7 +74,7 @@ public sealed class SchemaType
     /// <summary>One byte, 0 or 1.</summary>
     public static SchemaType Bool { get; } = new(SchemaKind.Bool);
 
-    /// <summary>An <see cref="Ecs.Entity"/>.</summary>
+    /// <summary>An <see cref="Ecs.EntityId"/>.</summary>
     public static SchemaType Entity { get; } = new(SchemaKind.Entity);
 
     /// <summary>An unsigned integer of 1 to 128 bits.</summary>

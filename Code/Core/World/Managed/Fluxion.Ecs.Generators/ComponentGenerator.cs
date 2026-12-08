@@ -19,7 +19,7 @@ public sealed class ComponentGenerator : IIncrementalGenerator
     private const string SavedAsName = "Fluxion.Ecs.SavedAsAttribute";
     private const string InlineArrayName = "System.Runtime.CompilerServices.InlineArrayAttribute";
     private const string StructLayoutName = "System.Runtime.InteropServices.StructLayoutAttribute";
-    private const string EntityName = "Fluxion.Ecs.Entity";
+    private const string EntityName = "Fluxion.Ecs.EntityId";
     private const string SchemaType = "global::Fluxion.Ecs.SchemaType";
     private const string SchemaField = "global::Fluxion.Ecs.SchemaField";
     /// <summary>LayoutKind.Explicit's value.</summary>

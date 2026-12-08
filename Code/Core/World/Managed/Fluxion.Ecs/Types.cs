@@ -53,10 +53,10 @@ public sealed class EcsException(EcsStatus status) : Exception(status switch
 
 /// <summary>An entity: an index and a generation, so a handle to one that died reads as dead for ever. The
 /// default value is no entity; a component field of this type is rewritten when a world is loaded.</summary>
-public readonly record struct Entity(ulong Value)
+public readonly record struct EntityId(ulong Value)
 {
     /// <summary>No entity.</summary>
-    public static Entity None => default;
+    public static EntityId None => default;
 
     /// <summary>Whether this is no entity.</summary>
     public bool IsNone => Value == 0;

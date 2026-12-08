@@ -11,13 +11,21 @@ public unsafe ref struct Query
     private readonly World _world;
     private Native.Query _core;
 
-    internal Query(World world, scoped ReadOnlySpan<ushort> ids, bool all)
+    internal Query(World world, scoped ReadOnlySpan<ushort> ids, bool all) : this(world, Start(world, ids, all)) { }
+
+    internal Query(World world, Native.Query core)
     {
         _world = world;
+        _core = core;
+    }
+
+    /// <summary>A walk from the first table: what a pass copies to start from.</summary>
+    internal static Native.Query Start(World world, scoped ReadOnlySpan<ushort> ids, bool all)
+    {
         Native.Query core;
         fixed (ushort* i = ids)
             EcsException.Check(Native.QueryInit(world.Core, i, (nuint)ids.Length, all ? Native.QueryAll : 0, &core));
-        _core = core;
+        return core;
     }
 
     /// <summary>How many entities it matches: no pass over the rows.</summary>
@@ -94,6 +102,44 @@ public unsafe ref struct Query
 /// <summary>Work over one chunk of a query.</summary>
 public delegate void ChunkAction(Chunk chunk);
 
+/// <summary>A query kept in a field: its components' ids are looked up once, and each pass starts from a copy of
+/// them on the stack, with nothing to find and nothing allocated. It sees the tables made after it too.
+/// <code>
+/// var moving = world.Prepare&lt;Position, Velocity&gt;();
+/// // every frame:
+/// foreach (var chunk in moving) { ... }
+/// </code></summary>
+public sealed unsafe class PreparedQuery
+{
+    private readonly World _world;
+    private readonly Native.Query _start;
+
+    internal PreparedQuery(World world, scoped ReadOnlySpan<ushort> ids, bool all)
+    {
+        _world = world;
+        _start = Query.Start(world, ids, all);
+    }
+
+    /// <summary>The world it walks.</summary>
+    public World World => _world;
+
+    /// <summary>A pass over it, as <see cref="Ecs.World.Query(ReadOnlySpan{ushort}, bool)"/> makes one.</summary>
+    public Query Pass()
+    {
+        _ = _world.Core;
+        return new(_world, _start);
+    }
+
+    /// <summary>Its chunks, one table each.</summary>
+    public Query.Enumerator GetEnumerator() => Pass().GetEnumerator();
+
+    /// <summary>How many entities it matches: no pass over the rows.</summary>
+    public long Count() => Pass().Count();
+
+    /// <summary><see cref="Query.Each"/> over a pass.</summary>
+    public void Each(Scheduler? scheduler, int grain, ChunkAction action) => Pass().Each(scheduler, grain, action);
+}
+
 /// <summary>Rows of one table that have every component the query asks for, lined up with
 /// <see cref="Entities"/>.</summary>
 public readonly unsafe ref struct Chunk
@@ -111,7 +157,7 @@ public readonly unsafe ref struct Chunk
     public int Length => (int)_core.Count;
 
     /// <summary>The entities, row by row.</summary>
-    public ReadOnlySpan<Entity> Entities => new(_core.Entities, (int)_core.Count);
+    public ReadOnlySpan<EntityId> Entities => new(_core.Entities, (int)_core.Count);
 
     /// <summary>The values of the query's <paramref name="term"/>-th component, which must be a
     /// <typeparamref name="T"/> with fields.</summary>

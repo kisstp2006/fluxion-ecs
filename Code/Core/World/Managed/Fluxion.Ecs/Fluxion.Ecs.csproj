@@ -6,7 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <PackageId>Fluxion.Ecs</PackageId>
-    <Version>0.5.0</Version>
+    <Version>0.6.0</Version>
     <Description>C# layer over the Fluxion ECS C core: a world of entities grouped by what they are made of, queries over plain arrays, jobs over every core, and saves the same as the Zig library's.</Description>
     <!-- Where the shared library is: `zig build native` puts it in zig-out/bin (Windows) or zig-out/lib. -->
     <FluxionEcsNativeDir Condition="'$(FluxionEcsNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../../../../zig-out/bin</FluxionEcsNativeDir>

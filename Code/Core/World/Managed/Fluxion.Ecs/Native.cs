@@ -72,7 +72,7 @@ internal static unsafe partial class Native
     [StructLayout(LayoutKind.Sequential)]
     internal struct Chunk
     {
-        internal Entity* Entities;
+        internal EntityId* Entities;
         internal nuint Count;
         internal Columns Columns;
         internal uint Archetype;
@@ -84,7 +84,7 @@ internal static unsafe partial class Native
     {
         internal ushort* Ids;
         internal uint IdCount;
-        internal Entity* Entities;
+        internal EntityId* Entities;
         internal nuint Count;
     }
 
@@ -132,24 +132,24 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_spawn")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial EcsStatus Spawn(void* world, Entity* entity);
+    internal static partial EcsStatus Spawn(void* world, EntityId* entity);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_spawn_with")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial EcsStatus SpawnWith(void* world, ushort* ids, void** values, nuint count, Entity* entity);
+    internal static partial EcsStatus SpawnWith(void* world, ushort* ids, void** values, nuint count, EntityId* entity);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_spawn_many")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial EcsStatus SpawnMany(void* world, ushort* ids, void** columns, nuint count, nuint n, Entity* entities);
+    internal static partial EcsStatus SpawnMany(void* world, ushort* ids, void** columns, nuint count, nuint n, EntityId* entities);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_despawn")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial void Despawn(void* world, Entity entity);
+    internal static partial void Despawn(void* world, EntityId entity);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_is_alive")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool IsAlive(void* world, Entity entity);
+    internal static partial bool IsAlive(void* world, EntityId entity);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_count")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -161,33 +161,33 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_add")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial EcsStatus Add(void* world, Entity entity, ushort id, void* value);
+    internal static partial EcsStatus Add(void* world, EntityId entity, ushort id, void* value);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_remove")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial EcsStatus Remove(void* world, Entity entity, ushort id);
+    internal static partial EcsStatus Remove(void* world, EntityId entity, ushort id);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_set_enabled")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial EcsStatus SetEnabled(void* world, Entity entity, ushort id, [MarshalAs(UnmanagedType.U1)] bool on);
+    internal static partial EcsStatus SetEnabled(void* world, EntityId entity, ushort id, [MarshalAs(UnmanagedType.U1)] bool on);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_is_disabled")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool IsDisabled(void* world, Entity entity, ushort id);
+    internal static partial bool IsDisabled(void* world, EntityId entity, ushort id);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_get")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial void* Get(void* world, Entity entity, ushort id);
+    internal static partial void* Get(void* world, EntityId entity, ushort id);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_get_even_disabled")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial void* GetEvenDisabled(void* world, Entity entity, ushort id);
+    internal static partial void* GetEvenDisabled(void* world, EntityId entity, ushort id);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_is_active")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool IsActive(void* world, Entity entity);
+    internal static partial bool IsActive(void* world, EntityId entity);
 
     [LibraryImport(Library, EntryPoint = "fx_ecs_query_init")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
