@@ -17,8 +17,9 @@ namespace Fluxion.Ecs;
 ///     for (var i = 0; i &lt; at.Length; i++) at[i].X += speed[i].X * delta;
 /// }
 /// </code>
-/// A component is an unmanaged struct, registered the first time it is used: its name is its full type name and
-/// its schema comes from its fields in order (<see cref="ComponentAttribute"/> says otherwise). Nothing here is
+/// A component is an unmanaged <see cref="ComponentAttribute"/> struct, registered the first time it is used: its
+/// name is its full type name unless the attribute gives one, and its type comes from its fields in order,
+/// described by Fluxion.Ecs.Generators at compile time. Nothing here is
 /// thread-safe: a world is changed from one thread, and the work that runs on many is inside
 /// <see cref="Query.Each"/>.
 /// </summary>
@@ -51,16 +52,17 @@ public sealed unsafe class World : IDisposable
 
     // ---- Components ---------------------------------------------------------------------------
 
-    /// <summary>The id for a component type by name and schema; the same pair again is the same id.</summary>
-    public ushort Register(string name, string schema, int size = 0, int alignment = 0)
+    /// <summary>The id for a component type by name and type; the same pair again is the same id. A size and an
+    /// alignment other than 0 are checked against the type's.</summary>
+    public ushort Register(string name, SchemaType type, int size = 0, int alignment = 0)
     {
-        var bytes = Encoding.UTF8.GetBytes(name + '\0' + schema + '\0');
-        fixed (byte* text = bytes)
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        var nameBytes = Encoding.UTF8.GetBytes(name + '\0');
+        using var native = new NativeSchema(type);
+        fixed (byte* text = nameBytes)
         {
-            Native.ComponentDesc desc = new()
-            {
-                Name = text, Schema = text + Encoding.UTF8.GetByteCount(name) + 1, Size = (nuint)size, Alignment = (nuint)alignment,
-            };
+            Native.ComponentDesc desc = new() { Name = text, Type = native.Root, Size = (nuint)size, Alignment = (nuint)alignment };
             ushort id;
             EcsException.Check(Native.Register(Core, &desc, &id));
             return id;
@@ -71,9 +73,12 @@ public sealed unsafe class World : IDisposable
     public ushort Id<T>() where T : unmanaged
     {
         if (_ids.TryGetValue(typeof(T), out var id)) return id;
-        id = typeof(T) == typeof(Inactive) ? InactiveId() : ComponentType<T>.IsTag
-            ? Register(ComponentType<T>.Name, ComponentType<T>.Schema)
-            : Register(ComponentType<T>.Name, ComponentType<T>.Schema, Unsafe.SizeOf<T>(), AlignmentOf<T>());
+        if (typeof(T) == typeof(Inactive)) id = InactiveId();
+        else if (ComponentType<T>.Schema is not { } schema)
+            throw new InvalidOperationException($"{typeof(T)} is not a component: mark it [Component] for Fluxion.Ecs.Generators to describe");
+        else id = ComponentType<T>.IsTag
+            ? Register(ComponentType<T>.Name!, schema)
+            : Register(ComponentType<T>.Name!, schema, Unsafe.SizeOf<T>(), AlignmentOf<T>());
         _ids[typeof(T)] = id;
         return id;
     }

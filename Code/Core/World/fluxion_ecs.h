@@ -6,8 +6,8 @@
  *     fx_ecs_world_create(&world);
  *
  *     fx_ecs_component position, velocity;
- *     fx_ecs_register(world, &(fx_ecs_component_desc){"Position", "struct{x:f32,y:f32}", sizeof(Position)}, &position);
- *     fx_ecs_register(world, &(fx_ecs_component_desc){"Velocity", "struct{x:f32,y:f32}", sizeof(Velocity)}, &velocity);
+ *     fx_ecs_register(world, &(fx_ecs_component_desc){"Position", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Position)}, &position);
+ *     fx_ecs_register(world, &(fx_ecs_component_desc){"Velocity", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Velocity)}, &velocity);
  *
  *     fx_ecs_component shape[] = {position, velocity};
  *     const void *values[] = {&(Position){0, 0}, &(Velocity){1, 0}};
@@ -29,11 +29,11 @@
  * a few memcpys, and the price of that layout.
  *
  * A component is plain data, described once when it is registered: a name and
- * a schema in Fluxion Data's grammar (fluxion_data.h), with one more type,
- * `entity`. From that one string come the bytes a save writes (the same as
- * the Zig library's for the same type), the layout C, C3 and C# lay the
- * struct out in, and where the entities in it are, to be rewritten when a
- * world is loaded. See fx_ecs_component_desc.
+ * its type, given as a tree of fx_ecs_type values. From that one description
+ * come the bytes a save writes (the same as the Zig library's for the same
+ * type), the layout C, C3 and C# lay the struct out in, and where the
+ * entities in it are, to be rewritten when a world is loaded. See
+ * fx_ecs_component_desc.
  *
  * An entity is eight bytes with a generation in them (a Fluxion Id handle,
  * fluxion_id.h): a handle to something that died reads as dead for ever.
@@ -64,7 +64,7 @@
 extern "C" {
 #endif
 
-#define FX_ECS_ABI_VERSION 1u
+#define FX_ECS_ABI_VERSION 2u
 
 typedef enum fx_ecs_status {
     FX_ECS_OK = 0,
@@ -73,15 +73,15 @@ typedef enum fx_ecs_status {
     FX_ECS_TOO_MANY_COMPONENTS = 2,
     /* The entity is not alive. */
     FX_ECS_NO_SUCH_ENTITY = 3,
-    /* A caller's mistake: a schema that does not parse or describes what a
-     * component may not be, a size that is not the schema's, a component id
-     * the world never gave, the same component twice in one set. */
+    /* A caller's mistake: a type that describes what a component may not be,
+     * a size that is not the type's, a component id the world never gave, the
+     * same component twice in one set. */
     FX_ECS_INVALID_ARGUMENT = 4,
     /* fx_ecs_load: the first four bytes are not a world's. */
     FX_ECS_NOT_A_WORLD = 5,
     /* fx_ecs_load: a container version this build cannot read. */
     FX_ECS_UNSUPPORTED_VERSION = 6,
-    /* fx_ecs_load: a component of this name has a different schema here. */
+    /* fx_ecs_load: a component of this name has a different type here. */
     FX_ECS_COMPONENT_CHANGED = 7,
     /* fx_ecs_load: a component this world has not registered. */
     FX_ECS_UNKNOWN_COMPONENT = 8,
@@ -109,35 +109,115 @@ typedef uint16_t fx_ecs_component;
 #define FX_ECS_MAX_COMPONENT_SIZE 4096u
 
 /*
+ * What a component's bytes are: a tree of these, most often a struct at its
+ * root.
+ *
+ *   FX_ECS_KIND_BOOL     one byte, 0 or 1
+ *   FX_ECS_KIND_UINT     `bits` wide (1 to 128), in the smallest of 1, 2, 4,
+ *   FX_ECS_KIND_INT      8 or 16 bytes it fits
+ *   FX_ECS_KIND_FLOAT    `bits` 16, 32 or 64
+ *   FX_ECS_KIND_ENTITY   an fx_ecs_entity, rewritten when a world is loaded
+ *   FX_ECS_KIND_ENUM     a tag `bits` wide (1 to 64, `signed_tag` for a signed
+ *                        one) below `count`: `members` are its names, worth 0,
+ *                        1, 2...
+ *   FX_ECS_KIND_ARRAY    `count` of `element`, one after another
+ *   FX_ECS_KIND_STRUCT   `count` `fields`, each at the next multiple of its
+ *                        alignment, as C lays out the matching struct
+ *
+ * No pointers, slices, optionals or unions: a component is plain data, moved
+ * by memcpy. Names are letters, digits and `_`. The tree is read while the
+ * call that takes it runs and kept no longer. The macros below write one in
+ * place:
+ *
+ *     FX_ECS_STRUCT({"tint", FX_ECS_ENUM(8, "red", "green", "blue")},
+ *                   {"scale", FX_ECS_ARRAY(3, FX_ECS_F32)},
+ *                   {"owner", FX_ECS_ENTITY})
+ */
+typedef enum fx_ecs_kind {
+    FX_ECS_KIND_BOOL = 0,
+    FX_ECS_KIND_UINT = 1,
+    FX_ECS_KIND_INT = 2,
+    FX_ECS_KIND_FLOAT = 3,
+    FX_ECS_KIND_ENTITY = 4,
+    FX_ECS_KIND_ENUM = 5,
+    FX_ECS_KIND_ARRAY = 6,
+    FX_ECS_KIND_STRUCT = 7
+} fx_ecs_kind;
+
+typedef struct fx_ecs_type fx_ecs_type;
+
+/* One field of a struct: its name and its type. */
+typedef struct fx_ecs_field {
+    const char *name;
+    const fx_ecs_type *type;
+} fx_ecs_field;
+
+struct fx_ecs_type {
+    fx_ecs_kind kind;
+    uint32_t bits;
+    /* FX_ECS_KIND_ENUM: its tag is signed. */
+    bool signed_tag;
+    /* Elements of an array, members of an enum, fields of a struct. */
+    uint32_t count;
+    const fx_ecs_type *element;
+    const char *const *members;
+    const fx_ecs_field *fields;
+};
+
+#define FX_ECS_COUNT_OF(type, ...) ((uint32_t)(sizeof((type[]){__VA_ARGS__}) / sizeof(type)))
+#define FX_ECS_BOOL (&(const fx_ecs_type){.kind = FX_ECS_KIND_BOOL})
+#define FX_ECS_UINT(width) (&(const fx_ecs_type){.kind = FX_ECS_KIND_UINT, .bits = (width)})
+#define FX_ECS_INT(width) (&(const fx_ecs_type){.kind = FX_ECS_KIND_INT, .bits = (width)})
+#define FX_ECS_FLOAT(width) (&(const fx_ecs_type){.kind = FX_ECS_KIND_FLOAT, .bits = (width)})
+#define FX_ECS_U8 FX_ECS_UINT(8)
+#define FX_ECS_U16 FX_ECS_UINT(16)
+#define FX_ECS_U32 FX_ECS_UINT(32)
+#define FX_ECS_U64 FX_ECS_UINT(64)
+#define FX_ECS_I8 FX_ECS_INT(8)
+#define FX_ECS_I16 FX_ECS_INT(16)
+#define FX_ECS_I32 FX_ECS_INT(32)
+#define FX_ECS_I64 FX_ECS_INT(64)
+#define FX_ECS_F16 FX_ECS_FLOAT(16)
+#define FX_ECS_F32 FX_ECS_FLOAT(32)
+#define FX_ECS_F64 FX_ECS_FLOAT(64)
+#define FX_ECS_ENTITY (&(const fx_ecs_type){.kind = FX_ECS_KIND_ENTITY})
+/* An enum with an unsigned tag `width` bits wide, its member names after. */
+#define FX_ECS_ENUM(width, ...) \
+    (&(const fx_ecs_type){.kind = FX_ECS_KIND_ENUM, .bits = (width), .count = FX_ECS_COUNT_OF(const char *, __VA_ARGS__), \
+                          .members = (const char *const[]){__VA_ARGS__}})
+/* The same with a signed tag. */
+#define FX_ECS_SIGNED_ENUM(width, ...) \
+    (&(const fx_ecs_type){.kind = FX_ECS_KIND_ENUM, .bits = (width), .signed_tag = true, \
+                          .count = FX_ECS_COUNT_OF(const char *, __VA_ARGS__), .members = (const char *const[]){__VA_ARGS__}})
+#define FX_ECS_ARRAY(length, of) (&(const fx_ecs_type){.kind = FX_ECS_KIND_ARRAY, .count = (length), .element = (of)})
+/* A struct of `{"name", type}` fields, in order. */
+#define FX_ECS_STRUCT(...) \
+    (&(const fx_ecs_type){.kind = FX_ECS_KIND_STRUCT, .count = FX_ECS_COUNT_OF(fx_ecs_field, __VA_ARGS__), \
+                          .fields = (const fx_ecs_field[]){__VA_ARGS__}})
+/* A struct of no fields: a tag, in no bytes. */
+#define FX_ECS_TAG (&(const fx_ecs_type){.kind = FX_ECS_KIND_STRUCT})
+
+/*
  * A component type.
  *
  * `name` is what a save is keyed on: unique in the program, stable across
- * runs. `schema` says what it is, in Fluxion Data's grammar:
+ * runs. `type` is what it is made of.
  *
- *   type  = "bool" | ("u"|"i") bits | "f16" | "f32" | "f64" | "entity"
- *         | "enum(u" bits "){" name ("," name)* "}"
- *         | "[" count "]" type | "struct{" [name ":" type ("," name ":" type)*] "}"
- *
- * laid out as C lays out the matching struct: an integer of up to 8, 16, 32,
- * 64 or 128 bits in that many bytes, an enum as its tag, each field at the
- * next multiple of its alignment. An enum's members are 0, 1, 2... `entity`
- * is an fx_ecs_entity, and is rewritten when a world is loaded. No pointers,
- * slices, optionals or unions: a component is plain data, moved by memcpy.
- *
- * `size` and `alignment`, when not 0, are checked against the schema's: what
+ * `size` and `alignment`, when not 0, are checked against the type's: what
  * catches a struct and its description that have drifted apart.
  */
 typedef struct fx_ecs_component_desc {
     const char *name;
-    const char *schema;
+    const fx_ecs_type *type;
     size_t size, alignment;
 } fx_ecs_component_desc;
 
 /* What the world remembers about a component type. */
 typedef struct fx_ecs_component_info {
     const char *name;
-    /* Fluxion Data's fingerprint of the schema, `entity` spelled out as the
-     * handle it is: what a save checks the layout by. */
+    /* Fluxion Data's fingerprint of the type: XXH64 over Fluxion Data's
+     * description of it, `entity` spelled out as the handle it is. What a
+     * save checks the layout by; the same as the Zig library's. */
     uint64_t fingerprint;
     uint32_t size, alignment;
     /* The component it is the other half of: a disabled twin's component, a
@@ -152,7 +232,7 @@ FX_ECS_API fx_ecs_status fx_ecs_world_create(fx_ecs_world **out);
 FX_ECS_API void fx_ecs_world_destroy(fx_ecs_world *world);
 
 /* The id for this component type, given the first time its name is seen.
- * The same name again with the same schema is the same id; with another,
+ * The same name again with the same type is the same id; with another,
  * FX_ECS_INVALID_ARGUMENT. */
 FX_ECS_API fx_ecs_status fx_ecs_register(fx_ecs_world *world, const fx_ecs_component_desc *desc, fx_ecs_component *out);
 /* The id a name has, or FX_ECS_NO_COMPONENT. */
@@ -161,7 +241,7 @@ FX_ECS_API uint32_t fx_ecs_component_count(const fx_ecs_world *world);
 FX_ECS_API fx_ecs_status fx_ecs_component_info_of(const fx_ecs_world *world, fx_ecs_component id, fx_ecs_component_info *out);
 
 /* What an entity switched off has on it, for every query to pass over:
- * named "World.Inactive", schema struct{itself:bool}, registered the first
+ * named "World.Inactive", a struct of one bool `itself`, registered the first
  * time it is asked for. `itself` says it was switched off itself rather than
  * for being part of something switched off; nothing here reads it. */
 #define FX_ECS_INACTIVE_NAME "World.Inactive"

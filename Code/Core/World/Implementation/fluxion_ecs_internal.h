@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- Schemas: fluxion_ecs_schema.c -------------------------------------- */
+/* ---- Types: fluxion_ecs_schema.c ---------------------------------------- */
 
 /* One step of writing or reading a value, at `offset` in it. */
 typedef enum ecs_op_kind {
@@ -26,9 +26,10 @@ typedef struct ecs_op {
     uint32_t bytes, offset, members;
 } ecs_op;
 
-/* A schema compiled: what the bytes are, where they are, how to write them. */
+/* A component's type compiled: what the bytes are, where they are, how to
+ * write them. */
 typedef struct ecs_schema {
-    char *description; /* `entity` spelled out: what the fingerprint is of */
+    char *description; /* Fluxion Data's, `entity` spelled out: what the fingerprint is of */
     size_t description_length;
     uint64_t fingerprint;
     uint32_t size, alignment;
@@ -41,7 +42,7 @@ typedef struct ecs_schema {
     bool has_entities;
 } ecs_schema;
 
-fx_ecs_status ecs_schema_compile(const char *text, ecs_schema *out);
+fx_ecs_status ecs_schema_compile(const fx_ecs_type *type, ecs_schema *out);
 void ecs_schema_free(ecs_schema *schema);
 
 /* ---- The world ------------------------------------------------------------ */

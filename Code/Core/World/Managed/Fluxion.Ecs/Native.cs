@@ -10,15 +10,36 @@ internal static unsafe partial class Native
 {
     private const string Library = "fluxion_ecs";
 
-    internal const uint AbiVersion = 1;
+    internal const uint AbiVersion = 2;
     internal const int MaxTerms = 16;
     internal const uint QueryAll = 1;
+
+    /// <summary>fx_ecs_type: one node of a component's type.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Type
+    {
+        internal SchemaKind Kind;
+        internal uint Bits;
+        internal byte SignedTag;
+        internal uint Count;
+        internal Type* Element;
+        internal byte** Members;
+        internal Field* Fields;
+    }
+
+    /// <summary>fx_ecs_field: one field of a struct.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Field
+    {
+        internal byte* Name;
+        internal Type* Type;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct ComponentDesc
     {
         internal byte* Name;
-        internal byte* Schema;
+        internal Type* Type;
         internal nuint Size, Alignment;
     }
 

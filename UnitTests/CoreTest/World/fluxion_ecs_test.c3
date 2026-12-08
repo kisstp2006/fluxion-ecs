@@ -10,6 +10,9 @@ struct Position { float x, y; }
 struct Velocity { float x, y; }
 struct Health { ushort points; bool regenerating; }
 struct Owner { ecs::Entity entity; uint since; }
+enum Tint : char { RED, GREEN, BLUE }
+struct Pair { uint a; short b; }
+struct Look { Tint tint; float[3] scale; int layer; ulong wide; ichar tiny; Pair pair; }
 
 // The scheduler the static library carries, made here without its module.
 extern fn void fx_jobs_options_init(void* options);
@@ -27,10 +30,10 @@ fn Parts open()
 	ecs::World w = ecs::create()!!;
 	return {
 		w,
-		w.component(Position, "Position", "struct{x:f32,y:f32}")!!,
-		w.component(Velocity, "Velocity", "struct{x:f32,y:f32}")!!,
-		w.component(Health, "Health", "struct{points:u16,regenerating:bool}")!!,
-		w.component(Owner, "Owner", "struct{entity:entity,since:u32}")!!,
+		w.component(Position, "Position")!!,
+		w.component(Velocity, "Velocity")!!,
+		w.component(Health, "Health")!!,
+		w.component(Owner, "Owner")!!,
 	};
 }
 
@@ -42,22 +45,46 @@ fn void layouts_match_the_c_core() @test
 	assert(ecs::ComponentInfo::size == 32);
 	assert(ecs::ArchetypeInfo::size == 32);
 	assert(ecs::Stats::size == 32);
+	assert(ecs::Type::size == 40 && ecs::Field::size == 16 && ecs::ComponentDesc::size == 32);
 }
 
 fn void components_are_described_once() @test
 {
 	Parts p = open();
 	defer p.world.destroy();
-	// The same name and schema is the same id; another schema is refused.
-	assert(p.world.component(Position, "Position", "struct{x:f32,y:f32}")!! == p.position);
-	assert(@catch(p.world.component(Health, "Position", "struct{points:u16,regenerating:bool}")) == ecs::INVALID_ARGUMENT);
-	// A size that is not the schema's is a struct and its words drifted apart.
-	assert(@catch(p.world.component(Health, "Drifted", "struct{x:f32,y:f32}")) == ecs::INVALID_ARGUMENT);
+	// The same name and type is the same id; another type is refused.
+	assert(p.world.component(Position, "Position")!! == p.position);
+	assert(@catch(p.world.component(Health, "Position")) == ecs::INVALID_ARGUMENT);
+	// A size that is not the type's is a struct and its description drifted apart.
+	ecs::Type f32 = { .kind = ecs::Kind.FLOAT, .bits = 32 };
+	ecs::Field[2] xy = { { "x", &f32 }, { "y", &f32 } };
+	ecs::Type drifted = { .kind = ecs::Kind.STRUCT, .count = 2, .fields = &xy[0] };
+	assert(@catch(p.world.register({ "Drifted", &drifted, Health::size, 0 })) == ecs::INVALID_ARGUMENT);
+
+	// An enum, an array and a struct inside, read from the members, are what
+	// the same type written out by hand is.
+	ecs::Component read = p.world.component(Look, "Look")!!;
+	ZString[3] tints = { "RED", "GREEN", "BLUE" };
+	ecs::Type tint = { .kind = ecs::Kind.ENUM, .bits = 8, .count = 3, .members = &tints[0] };
+	ecs::Type scale = { .kind = ecs::Kind.ARRAY, .count = 3, .element = &f32 };
+	ecs::Type i32 = { .kind = ecs::Kind.INT, .bits = 32 };
+	ecs::Type u64 = { .kind = ecs::Kind.UINT, .bits = 64 };
+	ecs::Type i8 = { .kind = ecs::Kind.INT, .bits = 8 };
+	ecs::Type u32 = { .kind = ecs::Kind.UINT, .bits = 32 };
+	ecs::Type i16 = { .kind = ecs::Kind.INT, .bits = 16 };
+	ecs::Field[2] pair_fields = { { "a", &u32 }, { "b", &i16 } };
+	ecs::Type pair = { .kind = ecs::Kind.STRUCT, .count = 2, .fields = &pair_fields[0] };
+	ecs::Field[6] look_fields = { { "tint", &tint }, { "scale", &scale }, { "layer", &i32 }, { "wide", &u64 }, { "tiny", &i8 }, { "pair", &pair } };
+	ecs::Type look = { .kind = ecs::Kind.STRUCT, .count = 6, .fields = &look_fields[0] };
+	ecs::World other = ecs::create()!!;
+	defer other.destroy();
+	ecs::Component by_hand = other.register({ "Look", &look, Look::size, Look::alignment })!!;
+	assert(p.world.info(read)!!.fingerprint == other.info(by_hand)!!.fingerprint);
 	assert(p.world.find("Health") == p.health);
 	assert(p.world.find("Nothing") == ecs::NO_COMPONENT);
 	ecs::ComponentInfo info = p.world.info(p.owner)!!;
 	assert(info.size == Owner::size && !info.disabled && info.other == ecs::NO_COMPONENT);
-	assert(p.world.component_count() == 4);
+	assert(p.world.component_count() == 5);
 }
 
 fn void entities_change_shape_and_keep_their_values() @test

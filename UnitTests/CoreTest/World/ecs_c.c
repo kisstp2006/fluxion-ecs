@@ -18,11 +18,11 @@ typedef struct Owner { fx_ecs_entity entity; uint32_t since; } Owner;
 
 enum { POSITION, VELOCITY, HEALTH, OWNER, MARKED };
 static const fx_ecs_component_desc known[] = {
-    {"Position", "struct{x:f32,y:f32}", sizeof(Position), _Alignof(Position)},
-    {"Velocity", "struct{x:f32,y:f32}", sizeof(Velocity), _Alignof(Velocity)},
-    {"Health", "struct{points:u16,regenerating:bool}", sizeof(Health), _Alignof(Health)},
-    {"Owner", "struct{entity:entity,since:u32}", sizeof(Owner), _Alignof(Owner)},
-    {"Marked", "struct{}", 0, 1},
+    {"Position", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Position), _Alignof(Position)},
+    {"Velocity", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Velocity), _Alignof(Velocity)},
+    {"Health", FX_ECS_STRUCT({"points", FX_ECS_U16}, {"regenerating", FX_ECS_BOOL}), sizeof(Health), _Alignof(Health)},
+    {"Owner", FX_ECS_STRUCT({"entity", FX_ECS_ENTITY}, {"since", FX_ECS_U32}), sizeof(Owner), _Alignof(Owner)},
+    {"Marked", FX_ECS_TAG, 0, 1},
 };
 
 /* A known component's id, registered the first time it is asked for. */
@@ -82,9 +82,9 @@ static fx_ecs_world *reloaded(fx_ecs_world *w, const int *which, size_t n) {
 }
 #define RELOADED(w, ...) reloaded(w, (const int[]){__VA_ARGS__}, sizeof((const int[]){__VA_ARGS__}) / sizeof(int))
 
-/* ---- Schemas ------------------------------------------------------------ */
+/* ---- Types --------------------------------------------------------------- */
 
-static void schemas_lay_out_as_c_does(void) {
+static void types_lay_out_as_c_does(void) {
     fx_ecs_world *w = open_world();
     fx_ecs_component id;
     fx_ecs_component_info info;
@@ -97,52 +97,78 @@ static void schemas_lay_out_as_c_does(void) {
         int8_t tiny;
         struct { uint32_t a; int16_t b; } pair;
     } Look;
-    fx_ecs_component_desc look = {"Look", "struct{tint:enum(u8){red,green,blue},scale:[3]f32,layer:i32,wide:u64,tiny:i8,pair:struct{a:u32,b:i16}}",
+    fx_ecs_component_desc look = {"Look",
+                                  FX_ECS_STRUCT({"tint", FX_ECS_ENUM(8, "red", "green", "blue")}, {"scale", FX_ECS_ARRAY(3, FX_ECS_F32)},
+                                                {"layer", FX_ECS_I32}, {"wide", FX_ECS_U64}, {"tiny", FX_ECS_I8},
+                                                {"pair", FX_ECS_STRUCT({"a", FX_ECS_U32}, {"b", FX_ECS_I16})}),
                                   sizeof(Look), _Alignof(Look)};
     FX_CHECK(fx_ecs_register(w, &look, &id) == FX_ECS_OK);
     FX_CHECK(fx_ecs_component_info_of(w, id, &info) == FX_ECS_OK && info.size == sizeof(Look) && !info.disabled);
 
     /* An entity is eight bytes, aligned as eight; odd widths take the next size up. */
     typedef struct Odd { uint8_t a; fx_ecs_entity e; uint32_t b; uint16_t c; } Odd;
-    fx_ecs_component_desc odd = {"Odd", "struct{a:u3,e:entity,b:i24,c:u9}", sizeof(Odd), _Alignof(Odd)};
+    fx_ecs_component_desc odd = {"Odd", FX_ECS_STRUCT({"a", FX_ECS_UINT(3)}, {"e", FX_ECS_ENTITY}, {"b", FX_ECS_INT(24)}, {"c", FX_ECS_UINT(9)}),
+                                 sizeof(Odd), _Alignof(Odd)};
     FX_CHECK(fx_ecs_register(w, &odd, &id) == FX_ECS_OK);
 
-    /* The same name again: the same schema is the same id, another refused. */
+    /* The same name again: the same type is the same id, another refused. */
     fx_ecs_component again;
     FX_CHECK(fx_ecs_register(w, &look, &again) == FX_ECS_OK && again != FX_ECS_NO_COMPONENT);
     fx_ecs_component_desc changed = look;
-    changed.schema = "struct{tint:u8}", changed.size = 1, changed.alignment = 1;
+    changed.type = FX_ECS_STRUCT({"tint", FX_ECS_U8}), changed.size = 1, changed.alignment = 1;
     FX_CHECK(fx_ecs_register(w, &changed, &again) == FX_ECS_INVALID_ARGUMENT);
     FX_CHECK(fx_ecs_find(w, "Look", 4) == fx_ecs_find(w, "Look", 4) && fx_ecs_find(w, "Nope", 4) == FX_ECS_NO_COMPONENT);
 
-    /* A size that is not the schema's says the struct and its words drifted. */
-    fx_ecs_component_desc drifted = {"Drifted", "struct{x:f32,y:f32}", 12, 0};
+    /* A size that is not the type's says the struct and its description drifted. */
+    fx_ecs_component_desc drifted = {"Drifted", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), 12, 0};
     FX_CHECK(fx_ecs_register(w, &drifted, &id) == FX_ECS_INVALID_ARGUMENT);
 
     /* What a component may not be. */
-    static const char *const refused[] = {
-        "?u32", "[]u8", "union{a:u8,b:u16}", "packed(u8){a:u4,b:u4}", "struct{x:f32", "struct{x:q32}", "[5000]u8",
-        "enum(u8){}", "u0", "u129", "struct{x:f32}junk", "",
+    const fx_ecs_type *deep = FX_ECS_U8;
+    for (int depth = 0; depth < 40; depth++) {
+        static fx_ecs_type nested[40];
+        nested[depth] = (fx_ecs_type){.kind = FX_ECS_KIND_ARRAY, .count = 1, .element = deep};
+        deep = &nested[depth];
+    }
+    const fx_ecs_type *const refused[] = {
+        NULL,
+        FX_ECS_UINT(0),
+        FX_ECS_UINT(129),
+        FX_ECS_INT(0),
+        FX_ECS_FLOAT(24),
+        FX_ECS_FLOAT(128),
+        &(const fx_ecs_type){.kind = (fx_ecs_kind)99},
+        &(const fx_ecs_type){.kind = FX_ECS_KIND_ENUM, .bits = 8},
+        &(const fx_ecs_type){.kind = FX_ECS_KIND_ENUM, .bits = 65, .count = 1, .members = (const char *const[]){"one"}},
+        FX_ECS_ENUM(8, "fine", "not fine"),
+        FX_ECS_ENUM(8, "fine", ""),
+        FX_ECS_ARRAY(5000, FX_ECS_U8),
+        FX_ECS_ARRAY(2, NULL),
+        FX_ECS_STRUCT({"x", FX_ECS_F32}, {"x:y", FX_ECS_F32}),
+        FX_ECS_STRUCT({"x", FX_ECS_F32}, {NULL, FX_ECS_F32}),
+        FX_ECS_STRUCT({"x", NULL}),
+        FX_ECS_STRUCT({"x", FX_ECS_F32}, {"x", FX_ECS_F32}),
+        FX_ECS_ENUM(8, "same", "same"),
+        &(const fx_ecs_type){.kind = FX_ECS_KIND_STRUCT, .count = 2},
+        deep,
     };
     for (size_t i = 0; i < sizeof refused / sizeof *refused; i++) {
         fx_ecs_component_desc bad = {"Bad", refused[i], 0, 0};
         FX_CHECK(fx_ecs_register(w, &bad, &id) == FX_ECS_INVALID_ARGUMENT);
     }
-    fx_ecs_component_desc no_schema = {"Bad", NULL, 0, 0};
-    FX_CHECK(fx_ecs_register(w, &no_schema, &id) == FX_ECS_INVALID_ARGUMENT);
     FX_CHECK(fx_ecs_component_count(w) == 2);
     fx_ecs_world_destroy(w);
 }
 
 /* Many component types: the array they are kept in grows under the first
- * ones, and their schemas must not move with it. */
+ * ones, and their compiled types must not move with it. */
 static void many_component_types(void) {
     fx_ecs_world *w = open_world();
     fx_ecs_component first = id_of(w, HEALTH), id = first;
     for (int i = 0; i < 100; i++) {
         char name[16];
         snprintf(name, sizeof name, "Many%d", i);
-        FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){name, "struct{v:u32}", 4, 4}, &id) == FX_ECS_OK);
+        FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){name, FX_ECS_STRUCT({"v", FX_ECS_U32}), 4, 4}, &id) == FX_ECS_OK);
         fx_ecs_component twin;
         if (i % 7 == 0) FX_REQUIRE(fx_ecs_disabled_id_of(w, id, &twin) == FX_ECS_OK);
     }
@@ -156,7 +182,7 @@ static void many_component_types(void) {
     for (int i = 0; i < 100; i++) {
         char name[16];
         snprintf(name, sizeof name, "Many%d", i);
-        FX_REQUIRE(fx_ecs_register(loaded, &(fx_ecs_component_desc){name, "struct{v:u32}", 4, 4}, &id) == FX_ECS_OK);
+        FX_REQUIRE(fx_ecs_register(loaded, &(fx_ecs_component_desc){name, FX_ECS_STRUCT({"v", FX_ECS_U32}), 4, 4}, &id) == FX_ECS_OK);
     }
     uint8_t *bytes;
     size_t length;
@@ -707,8 +733,8 @@ static void a_file_that_is_not_a_world(void) {
 static void a_component_whose_fields_changed_is_refused(void) {
     typedef struct { uint32_t a; } Thing1;
     typedef struct { uint32_t a, b; } Thing2;
-    fx_ecs_component_desc v1 = {"Thing", "struct{a:u32}", sizeof(Thing1), 0};
-    fx_ecs_component_desc v2 = {"Thing", "struct{a:u32,b:u32}", sizeof(Thing2), 0};
+    fx_ecs_component_desc v1 = {"Thing", FX_ECS_STRUCT({"a", FX_ECS_U32}), sizeof(Thing1), 0};
+    fx_ecs_component_desc v2 = {"Thing", FX_ECS_STRUCT({"a", FX_ECS_U32}, {"b", FX_ECS_U32}), sizeof(Thing2), 0};
     fx_ecs_world *w = open_world();
     fx_ecs_component id;
     FX_REQUIRE(fx_ecs_register(w, &v1, &id) == FX_ECS_OK);
@@ -768,12 +794,13 @@ typedef struct fixture { fx_ecs_component position, velocity, health, escorting,
 
 static fixture fixture_components(fx_ecs_world *w) {
     fixture f;
-    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Position", "struct{x:f32,y:f32}", sizeof(Position), 0}, &f.position) == FX_ECS_OK);
-    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Velocity", "struct{x:f32,y:f32}", sizeof(Velocity), 0}, &f.velocity) == FX_ECS_OK);
-    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Health", "struct{points:u16,regenerating:bool}", sizeof(Health), 0}, &f.health) == FX_ECS_OK);
-    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Escorting", "struct{leader:entity}", sizeof(Escorting), 0}, &f.escorting) == FX_ECS_OK);
-    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Marker", "struct{}", 0, 0}, &f.marker) == FX_ECS_OK);
-    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Look", "struct{tint:enum(u8){red,green,blue},scale:[3]f32,layer:i32,wide:u64,tiny:i8,pair:struct{a:u32,b:i16}}", sizeof(Look), 0}, &f.look) == FX_ECS_OK);
+    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Position", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Position), 0}, &f.position) == FX_ECS_OK);
+    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Velocity", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Velocity), 0}, &f.velocity) == FX_ECS_OK);
+    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Health", FX_ECS_STRUCT({"points", FX_ECS_U16}, {"regenerating", FX_ECS_BOOL}), sizeof(Health), 0}, &f.health) == FX_ECS_OK);
+    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Escorting", FX_ECS_STRUCT({"leader", FX_ECS_ENTITY}), sizeof(Escorting), 0}, &f.escorting) == FX_ECS_OK);
+    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Marker", FX_ECS_TAG, 0, 0}, &f.marker) == FX_ECS_OK);
+    FX_REQUIRE(fx_ecs_register(w, &(fx_ecs_component_desc){"fixture.Look", FX_ECS_STRUCT({"tint", FX_ECS_ENUM(8, "red", "green", "blue")}, {"scale", FX_ECS_ARRAY(3, FX_ECS_F32)}, {"layer", FX_ECS_I32},
+                             {"wide", FX_ECS_U64}, {"tiny", FX_ECS_I8}, {"pair", FX_ECS_STRUCT({"a", FX_ECS_U32}, {"b", FX_ECS_I16})}), sizeof(Look), 0}, &f.look) == FX_ECS_OK);
     FX_REQUIRE(fx_ecs_inactive_id(w, &f.inactive) == FX_ECS_OK);
     return f;
 }
@@ -862,7 +889,7 @@ static void the_zig_librarys_world(const char *path) {
 }
 
 int main(int argc, char **argv) {
-    schemas_lay_out_as_c_does();
+    types_lay_out_as_c_does();
     many_component_types();
     an_entity_is_born_with_nothing();
     the_structure_count_moves_with_shape_not_value();

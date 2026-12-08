@@ -11,8 +11,9 @@ fx_ecs_world *world;
 fx_ecs_world_create(&world);
 
 fx_ecs_component position, velocity;
-fx_ecs_register(world, &(fx_ecs_component_desc){"Position", "struct{x:f32,y:f32}", sizeof(Position)}, &position);
-fx_ecs_register(world, &(fx_ecs_component_desc){"Velocity", "struct{x:f32,y:f32}", sizeof(Velocity)}, &velocity);
+const fx_ecs_type *two_floats = FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32});
+fx_ecs_register(world, &(fx_ecs_component_desc){"Position", two_floats, sizeof(Position)}, &position);
+fx_ecs_register(world, &(fx_ecs_component_desc){"Velocity", two_floats, sizeof(Velocity)}, &velocity);
 
 fx_ecs_component shape[] = {position, velocity};
 fx_ecs_entity ship;
@@ -43,8 +44,9 @@ world.Query<Position, Velocity>().Each(jobs, 1024, chunk => Move(chunk, delta));
 ```
 
 The C3 module (`import fluxion::ecs;`) is the same calls as methods on
-`ecs::World`, with `world.component(Position, "Position", "struct{x:f32,y:f32}")`
-checking the struct against its schema and `chunk.column(Position, 0)` a slice.
+`ecs::World`, with `world.component(Position, "Position")` describing the
+struct from its own fields at compile time and `chunk.column(Position, 0)` a
+slice.
 
 **Entities are grouped by what they are made of.** Everything with exactly the
 same set of components lives in one table, in rows that line up, so a query
@@ -65,34 +67,56 @@ none, so a zeroed component holds no entity.
 
 ## A component is plain data, described once
 
-A component type is a name and a schema in
-[Fluxion Data](https://github.com/kisstp2006/fluxion-data)'s grammar, with one
-more type, `entity`:
+A component type is a name and a type: a tree of plain data with a struct at
+its root, built from these, and laid out as C lays out the matching struct.
 
-```
-type = "bool" | ("u"|"i") bits | "f16" | "f32" | "f64" | "entity"
-     | "enum(u" bits "){" name ("," name)* "}"
-     | "[" count "]" type | "struct{" [name ":" type ("," name ":" type)*] "}"
-```
+| Kind | What it is |
+| --- | --- |
+| bool | one byte, 0 or 1 |
+| uint, int | 1 to 128 bits, in the smallest of 1, 2, 4, 8 or 16 bytes it fits |
+| float | 16, 32 or 64 bits |
+| entity | an entity, rewritten when a world is loaded |
+| enum | a tag of 1 to 64 bits and its members' names, worth 0, 1, 2... |
+| array | a count of one type, one after another |
+| struct | named fields in order; with none, a tag in no bytes |
 
-laid out as C lays out the matching struct. From that one string come the
-bytes a save writes, the layout C, C3 and C# agree on, and where the entities
-inside a component are, to be rewritten when a world is loaded. The size and
-alignment given with it are checked against the schema's, which is what
-catches a struct and its description that have drifted apart.
+From that one type come the bytes a save writes, the layout C, C3 and C# agree
+on, and where the entities inside a component are. The size and alignment
+given with it are checked against the type's, which is what catches a struct
+and its description that have drifted apart. The core writes the type out in
+[Fluxion Data](https://github.com/kisstp2006/fluxion-data)'s grammar, `entity`
+as `packed(u64){index:u32,generation:u32}`, and the XXH64 of that text is the
+fingerprint a save checks, the same as the Zig library's. Nobody writes the
+text: the type is always given as a tree.
+
+```c
+FX_ECS_STRUCT({"tint", FX_ECS_ENUM(8, "red", "green", "blue")},
+              {"scale", FX_ECS_ARRAY(3, FX_ECS_F32)},
+              {"leader", FX_ECS_ENTITY})
+```
 
 No pointers, slices, optionals or unions: a row is moved by copying it, a
 removal is a swap with the last row, a column is handed to a job as an array,
 and a world is written to a file that opens on another machine. Every one of
 those stops being true the moment a component holds a pointer.
 
-The C# layer writes the schema itself, from the struct's fields in order
-(`[Component(Name = ..., Schema = ...)]` says otherwise); a struct with no
-fields is a tag, in no bytes. A struct marked `[Component]` has its name and
-schema written at compile time by `Fluxion.Ecs.Generators`, so it needs no
-reflection and works compiled ahead of time (NativeAOT), where a component must
-be marked. `SnakeCaseFields = true` names `AngularVelocity` as
-`angular_velocity`, for saves other languages wrote.
+In C# a component is a struct marked `[Component]`, and `Fluxion.Ecs.Generators`
+writes its name and type from the fields at compile time, so it needs no
+reflection and works compiled ahead of time (NativeAOT). A struct that is not
+marked is refused. A struct with no fields is a tag, in no bytes.
+`SnakeCaseFields = true` names `AngularVelocity` as `angular_velocity`, for
+saves other languages wrote, and `[SavedAs]` keeps an older save's names: one
+name renames a field, several spread a struct of that many same-typed fields
+over them.
+
+```csharp
+[Component]
+public struct Placed
+{
+    [SavedAs("x", "y")] public Vector2 Position; // saved as x:f32, y:f32
+    [SavedAs("angle")] public float Rotation;
+}
+```
 
 ```xml
 <ProjectReference Include=".../Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj"
@@ -126,7 +150,7 @@ back switched off.
 ```
 FXWD              four bytes, so a file that is not one is noticed at once
 version           one byte, then three of zero
-components        how many, then each one's name and schema fingerprint
+components        how many, then each one's name and type fingerprint
 shapes            every table holding something: its components, and which
                   entity is in which row
 values            every table's columns, through Fluxion Data's rules
@@ -134,7 +158,7 @@ values            every table's columns, through Fluxion Data's rules
 
 **The same world is the same bytes as the Zig library's.** The tests build the
 world a Zig program saved (`Data/UnitTests/World/zig_world.fxwd`) - from C,
-and from C# with its schemas made from the struct fields - and compare the
+and from C# with its types made from the struct fields - and compare the
 save byte for byte, then read the Zig file back.
 
 **The shapes come before the values.** Every entity in the file exists before
@@ -193,8 +217,8 @@ once.
 
 | Folder | What is in it |
 | --- | --- |
-| `Code/Core/World/` | The C header (`fluxion_ecs.h`), the C3 module (`C3/`), the C# layer (`Managed/Fluxion.Ecs/`) and its schema generator (`Managed/Fluxion.Ecs.Generators/`). |
-| `Code/Core/World/Implementation/` | The core: schemas, the world and its tables, entities, queries, saving. |
+| `Code/Core/World/` | The C header (`fluxion_ecs.h`), the C3 module (`C3/`), the C# layer (`Managed/Fluxion.Ecs/`) and its type generator (`Managed/Fluxion.Ecs.Generators/`). |
+| `Code/Core/World/Implementation/` | The core: component types, the world and its tables, entities, queries, saving. |
 | `UnitTests/CoreTest/World/` | The C tests, the C3 and the C# tests. |
 | `Data/UnitTests/World/` | A world the Zig library saved, read and rebuilt by the tests. |
 | `Tools/Bench/` | The benchmark. |

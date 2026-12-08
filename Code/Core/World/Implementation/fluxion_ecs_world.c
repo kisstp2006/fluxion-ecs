@@ -125,7 +125,7 @@ fx_ecs_status fx_ecs_register(fx_ecs_world *w, const fx_ecs_component_desc *desc
     if (!desc || !desc->name || !out) return FX_ECS_INVALID_ARGUMENT;
     size_t length = strlen(desc->name);
     ecs_schema schema;
-    fx_ecs_status r = ecs_schema_compile(desc->schema, &schema);
+    fx_ecs_status r = ecs_schema_compile(desc->type, &schema);
     if (r) return r;
     if ((desc->size && desc->size != schema.size) || (desc->alignment && desc->alignment != schema.alignment))
         return ecs_schema_free(&schema), FX_ECS_INVALID_ARGUMENT;
@@ -153,7 +153,7 @@ fx_ecs_status fx_ecs_component_info_of(const fx_ecs_world *w, fx_ecs_component i
 
 fx_ecs_status fx_ecs_inactive_id(fx_ecs_world *w, fx_ecs_component *out) {
     if (w->inactive == FX_ECS_NO_COMPONENT) {
-        fx_ecs_component_desc desc = {FX_ECS_INACTIVE_NAME, "struct{itself:bool}", sizeof(fx_ecs_inactive), 0};
+        fx_ecs_component_desc desc = {FX_ECS_INACTIVE_NAME, FX_ECS_STRUCT({"itself", FX_ECS_BOOL}), sizeof(fx_ecs_inactive), 0};
         fx_ecs_status r = fx_ecs_register(w, &desc, &w->inactive);
         if (r) return r;
     }

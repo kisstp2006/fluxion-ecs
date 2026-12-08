@@ -1,127 +1,209 @@
 // SPDX-License-Identifier: BSL-1.0
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Fluxion.Ecs;
 
-/// <summary>A component type's name and schema, worked out once per type: the <see cref="ComponentAttribute"/>'s
-/// where it has one, otherwise the full type name and the fields in order.</summary>
+/// <summary>What a <see cref="SchemaType"/> is. The numbers are the C ABI's (fx_ecs_kind).</summary>
+public enum SchemaKind
+{
+    /// <summary>One byte, 0 or 1.</summary>
+    Bool = 0,
+    /// <summary>An unsigned integer <see cref="SchemaType.Bits"/> wide, in the smallest of 1, 2, 4, 8 or 16 bytes it fits.</summary>
+    UInt = 1,
+    /// <summary>A signed integer, laid out as <see cref="UInt"/> is.</summary>
+    Int = 2,
+    /// <summary>A float of 16, 32 or 64 bits.</summary>
+    Float = 3,
+    /// <summary>An <see cref="Ecs.Entity"/>, rewritten when a world is loaded.</summary>
+    Entity = 4,
+    /// <summary>A tag below the number of members, which are worth 0, 1, 2...</summary>
+    Enum = 5,
+    /// <summary><see cref="SchemaType.Length"/> elements, one after another.</summary>
+    Array = 6,
+    /// <summary>Fields in order, each at the next multiple of its alignment.</summary>
+    Struct = 7,
+}
+
+/// <summary>One field of a struct: its name in a save and its type.</summary>
+public readonly record struct SchemaField(string Name, SchemaType Type);
+
+/// <summary>
+/// What a component's bytes are: plain data, a tree of these with a struct at its root. A save writes and checks
+/// this, and entities inside a component are found by it. Fluxion.Ecs.Generators writes one for every
+/// <see cref="ComponentAttribute"/> struct at compile time; the world's core checks it when it is registered.
+/// </summary>
+public sealed class SchemaType
+{
+    private SchemaType(SchemaKind kind, int bits = 0, bool signedTag = false, int length = 0, SchemaType? element = null,
+                       string[]? members = null, SchemaField[]? fields = null)
+    {
+        Kind = kind;
+        Bits = bits;
+        SignedTag = signedTag;
+        Length = length;
+        Element = element;
+        Members = members ?? [];
+        Fields = fields ?? [];
+    }
+
+    /// <summary>What it is.</summary>
+    public SchemaKind Kind { get; }
+
+    /// <summary>An integer's width, a float's, an enum tag's.</summary>
+    public int Bits { get; }
+
+    /// <summary>An enum whose tag is signed.</summary>
+    public bool SignedTag { get; }
+
+    /// <summary>An array's number of elements.</summary>
+    public int Length { get; }
+
+    /// <summary>An array's element.</summary>
+    public SchemaType? Element { get; }
+
+    /// <summary>An enum's member names, worth 0, 1, 2...</summary>
+    public IReadOnlyList<string> Members { get; }
+
+    /// <summary>A struct's fields, in order.</summary>
+    public IReadOnlyList<SchemaField> Fields { get; }
+
+    /// <summary>A struct of no fields: a tag, in no bytes, though C# gives it one.</summary>
+    public bool IsTag => Kind == SchemaKind.Struct && Fields.Count == 0;
+
+    /// <summary>One byte, 0 or 1.</summary>
+    public static SchemaType Bool { get; } = new(SchemaKind.Bool);
+
+    /// <summary>An <see cref="Ecs.Entity"/>.</summary>
+    public static SchemaType Entity { get; } = new(SchemaKind.Entity);
+
+    /// <summary>An unsigned integer of 1 to 128 bits.</summary>
+    public static SchemaType UInt(int bits) => new(SchemaKind.UInt, bits);
+
+    /// <summary>A signed integer of 1 to 128 bits.</summary>
+    public static SchemaType Int(int bits) => new(SchemaKind.Int, bits);
+
+    /// <summary>A float of 16, 32 or 64 bits.</summary>
+    public static SchemaType Float(int bits) => new(SchemaKind.Float, bits);
+
+    /// <summary>An enum with a tag <paramref name="bits"/> wide and these members, worth 0, 1, 2...</summary>
+    public static SchemaType Enum(int bits, bool signedTag, params string[] members) =>
+        new(SchemaKind.Enum, bits, signedTag, members: [.. members]);
+
+    /// <summary><paramref name="length"/> of <paramref name="element"/>, one after another.</summary>
+    public static SchemaType Array(int length, SchemaType element) => new(SchemaKind.Array, length: length, element: element);
+
+    /// <summary>A struct of these fields, in order.</summary>
+    public static SchemaType Struct(params SchemaField[] fields) => new(SchemaKind.Struct, fields: [.. fields]);
+}
+
+/// <summary>A component type's name and type, as Fluxion.Ecs.Generators handed them over.</summary>
 internal static class ComponentType<T> where T : unmanaged
 {
-    internal static readonly string Name;
-    internal static readonly string Schema;
-    /// <summary>No fields: a tag, in no bytes, though C# gives it one.</summary>
+    internal static readonly string? Name;
+    internal static readonly SchemaType? Schema;
     internal static readonly bool IsTag;
 
     static ComponentType()
     {
-        if (ComponentSchemas.TryGet<T>(out Name, out Schema))
-        {
-            IsTag = Schema == "struct{}";
-            return;
-        }
-        if (!RuntimeFeature.IsDynamicCodeSupported)
-            throw new NotSupportedException($"{typeof(T)} needs [Component] to be a component of a program compiled ahead of time, " +
-                                            "where Fluxion.Ecs.Generators writes its schema");
-        var given = typeof(T).GetCustomAttribute<ComponentAttribute>();
-        Name = given?.Name ?? typeof(T).FullName!.Replace('+', '.');
-        Schema = given?.Schema ?? Schemas.Of(typeof(T), given?.SnakeCaseFields ?? false);
-        IsTag = Schema == "struct{}";
+        if (!ComponentSchemas.TryGet<T>(out var name, out var schema)) return;
+        (Name, Schema, IsTag) = (name, schema, schema.IsTag);
     }
 }
 
-/// <summary>Fluxion Data's description of a struct, laid out as C lays it out, which is how C# lays out a
-/// sequential struct of these fields. Reflection, for a program run on the JIT; one compiled ahead of time gets the
-/// same text from Fluxion.Ecs.Generators.</summary>
-internal static class Schemas
+/// <summary>
+/// A <see cref="SchemaType"/> laid out as the C core reads it, in one block of native memory: the nodes, then the
+/// fields, then the member names' pointers, then the names. Lives for the one call that registers it.
+/// </summary>
+internal sealed unsafe class NativeSchema : IDisposable
 {
-    private const int MaxDepth = 32;
+    private byte* _block;
+    private Native.Type* _nextType;
+    private Native.Field* _nextField;
+    private byte** _nextMember;
+    private byte* _nextText;
 
-    internal static string Of(Type type, bool snakeCase = false)
+    internal NativeSchema(SchemaType schema)
     {
-        var text = new StringBuilder();
-        Write(text, type, snakeCase, 0);
-        return text.ToString();
+        int types = 0, fields = 0, members = 0, textBytes = 0;
+        Count(schema, ref types, ref fields, ref members, ref textBytes);
+        var typeBytes = types * sizeof(Native.Type);
+        var fieldBytes = fields * sizeof(Native.Field);
+        var memberBytes = members * sizeof(byte*);
+        _block = (byte*)NativeMemory.AllocZeroed((nuint)(typeBytes + fieldBytes + memberBytes + textBytes));
+        _nextType = (Native.Type*)_block;
+        _nextField = (Native.Field*)(_block + typeBytes);
+        _nextMember = (byte**)(_block + typeBytes + fieldBytes);
+        _nextText = _block + typeBytes + fieldBytes + memberBytes;
+        Root = Write(schema);
     }
 
-    private static readonly Dictionary<Type, string> Scalars = new()
-    {
-        [typeof(bool)] = "bool", [typeof(byte)] = "u8", [typeof(sbyte)] = "i8", [typeof(ushort)] = "u16", [typeof(short)] = "i16",
-        [typeof(char)] = "u16", [typeof(uint)] = "u32", [typeof(int)] = "i32", [typeof(ulong)] = "u64", [typeof(long)] = "i64",
-        [typeof(UInt128)] = "u128", [typeof(Int128)] = "i128", [typeof(Half)] = "f16", [typeof(float)] = "f32", [typeof(double)] = "f64",
-        [typeof(Entity)] = "entity",
-    };
+    /// <summary>The tree's root, for fx_ecs_component_desc.</summary>
+    internal Native.Type* Root { get; }
 
-    private static void Write(StringBuilder text, Type type, bool snakeCase, int depth)
+    public void Dispose()
     {
-        if (depth > MaxDepth) throw new NotSupportedException($"{type} nests too deeply to be a component");
-        if (Scalars.TryGetValue(type, out var scalar))
-        {
-            text.Append(scalar);
-            return;
-        }
-        if (type.IsEnum)
-        {
-            // Members are 0, 1, 2... in the format, so the enum must be too.
-            var values = Enum.GetValuesAsUnderlyingType(type);
-            var names = Enum.GetNames(type);
-            for (var i = 0; i < values.Length; i++)
-                if (Convert.ToInt64(values.GetValue(i)) != i)
-                    throw new NotSupportedException($"{type}'s members must be 0, 1, 2... to be a component's");
-            text.Append("enum(").Append(Scalars[Enum.GetUnderlyingType(type)]).Append("){").AppendJoin(',', names).Append('}');
-            return;
-        }
-        if (type.GetCustomAttribute<InlineArrayAttribute>() is { } inline)
-        {
-            text.Append('[').Append(inline.Length).Append(']');
-            Write(text, Fields(type)[0].FieldType, snakeCase, depth + 1);
-            return;
-        }
-        if (!type.IsValueType || type.IsPrimitive || type.IsPointer || type.StructLayoutAttribute?.Value == LayoutKind.Explicit)
-            throw new NotSupportedException($"{type} is not plain data with a schema: give it a [Component(Schema = ...)]");
-        text.Append("struct{");
-        var first = true;
-        foreach (var field in Fields(type))
-        {
-            if (!first) text.Append(',');
-            first = false;
-            // An auto-property's field is named for the property.
-            var name = field.Name.StartsWith('<') ? field.Name[1..field.Name.IndexOf('>')] : field.Name;
-            text.Append(snakeCase ? SnakeCase(name) : name).Append(':');
-            if (field.GetCustomAttribute<FixedBufferAttribute>() is { } buffer)
-            {
-                text.Append('[').Append(buffer.Length).Append(']');
-                Write(text, buffer.ElementType, snakeCase, depth + 1);
-            }
-            else Write(text, field.FieldType, snakeCase, depth + 1);
-        }
-        text.Append('}');
+        NativeMemory.Free(_block);
+        _block = null;
     }
 
-    /// <summary>The instance fields in the order they are declared, which is the order they are laid out in.</summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Runs on the JIT only: compiled ahead of time, a component's schema is generated.")]
-    private static FieldInfo[] Fields(Type type) =>
-        type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.MetadataToken).ToArray();
-
-    /// <summary><c>AngularVelocity</c> as <c>angular_velocity</c>, as Fluxion.Ecs.Generators writes it.</summary>
-    internal static string SnakeCase(string name)
+    private static void Count(SchemaType type, ref int types, ref int fields, ref int members, ref int textBytes)
     {
-        var text = new StringBuilder(name.Length + 4);
-        for (var index = 0; index < name.Length; index++)
+        types++;
+        if (type.Element is { } element) Count(element, ref types, ref fields, ref members, ref textBytes);
+        foreach (var member in type.Members)
         {
-            var letter = name[index];
-            if (char.IsUpper(letter))
-            {
-                var afterLower = index > 0 && (char.IsLower(name[index - 1]) || char.IsDigit(name[index - 1]));
-                var endsAcronym = index > 0 && char.IsUpper(name[index - 1]) && index + 1 < name.Length && char.IsLower(name[index + 1]);
-                if (afterLower || endsAcronym) text.Append('_');
-                text.Append(char.ToLowerInvariant(letter));
-            }
-            else text.Append(letter);
+            members++;
+            textBytes += Encoding.UTF8.GetByteCount(member) + 1;
         }
-        return text.ToString();
+        foreach (var field in type.Fields)
+        {
+            fields++;
+            textBytes += Encoding.UTF8.GetByteCount(field.Name) + 1;
+            Count(field.Type, ref types, ref fields, ref members, ref textBytes);
+        }
+    }
+
+    private Native.Type* Write(SchemaType type)
+    {
+        var node = _nextType++;
+        *node = new Native.Type
+        {
+            Kind = type.Kind, Bits = (uint)type.Bits, SignedTag = type.SignedTag ? (byte)1 : (byte)0,
+            Count = (uint)(type.Kind switch
+            {
+                SchemaKind.Array => type.Length,
+                SchemaKind.Enum => type.Members.Count,
+                SchemaKind.Struct => type.Fields.Count,
+                _ => 0,
+            }),
+        };
+        if (type.Element is { } element) node->Element = Write(element);
+        if (type.Members.Count > 0)
+        {
+            node->Members = _nextMember;
+            foreach (var member in type.Members) *_nextMember++ = Text(member);
+        }
+        if (type.Fields.Count > 0)
+        {
+            // The fields lie side by side; a field's own type may add more after them.
+            var first = _nextField;
+            _nextField += type.Fields.Count;
+            node->Fields = first;
+            for (var index = 0; index < type.Fields.Count; index++)
+                first[index] = new Native.Field { Name = Text(type.Fields[index].Name), Type = Write(type.Fields[index].Type) };
+        }
+        return node;
+    }
+
+    /// <summary>The text, nul-terminated, in the block.</summary>
+    private byte* Text(string text)
+    {
+        var start = _nextText;
+        var length = Encoding.UTF8.GetByteCount(text);
+        Encoding.UTF8.GetBytes(text, new Span<byte>(start, length));
+        start[length] = 0;
+        _nextText += length + 1;
+        return start;
     }
 }

@@ -13,8 +13,8 @@
 
  ecs::World world = ecs::create()!;
  defer world.destroy();
- ecs::Component position = world.component(Position, "Position", "struct{x:f32,y:f32}")!;
- ecs::Component velocity = world.component(Velocity, "Velocity", "struct{x:f32,y:f32}")!;
+ ecs::Component position = world.component(Position, "Position")!;
+ ecs::Component velocity = world.component(Velocity, "Velocity")!;
 
  ecs::Entity ship = world.spawn_with({ position, velocity }, { &&(Position){ 0, 0 }, &&(Velocity){ 1, 0 } })!;
 
@@ -27,20 +27,21 @@
  }
  ```
 
- A component is described once, by a name and a schema in Fluxion Data's
- grammar with one more type, `entity`; the schema is what a save writes and
- checks, and what entities inside a component are found by. See
- fx_ecs_component_desc in the header.
+ A component is described once, by a name and its type: `World.component`
+ reads the type from the struct's members at compile time, and that is what a
+ save writes and checks, and what entities inside a component are found by.
+ An ecs::Entity member is an entity, rewritten when a world is loaded. See
+ fx_ecs_type and fx_ecs_component_desc in the header.
 *>
 module fluxion::ecs;
 
 // ------------------------------------------------------------------- C ABI
 
-const uint ABI_VERSION = 1;
+const uint ABI_VERSION = 2;
 
 <* index in the low 32 bits, generation in the high; 0 is none. *>
-alias Entity = ulong;
-const Entity NONE = 0;
+typedef Entity = ulong;
+const Entity NONE = (Entity)0;
 fn uint index_of(Entity e) => (uint)e;
 fn uint generation_of(Entity e) => (uint)(e >> 32);
 
@@ -86,12 +87,96 @@ fn void? check(Status status)
 	if (status != Status.OK) return status_fault(status)~;
 }
 
+<* What a component's bytes are: see fx_ecs_type in the header. *>
+constset Kind : inline CInt
+{
+	BOOL = 0, UINT, INT, FLOAT, ENTITY, ENUM, ARRAY, STRUCT,
+}
+
+struct Type
+{
+	Kind kind;
+	<* An integer's width, a float's, an enum tag's. *>
+	uint bits;
+	<* An enum's tag is signed. *>
+	bool signed_tag;
+	<* Elements of an array, members of an enum, fields of a struct. *>
+	uint count;
+	Type* element;
+	ZString* members;
+	Field* fields;
+}
+
+struct Field
+{
+	ZString name;
+	Type* type;
+}
+
 struct ComponentDesc
 {
 	ZString name;
-	ZString schema;
-	<* Checked against the schema's when not 0. *>
+	Type* type;
+	<* Checked against the type's when not 0. *>
 	usz size, alignment;
+}
+
+<* The most types, fields and enum members one struct's description may have. *>
+const usz MAX_DESCRIBED = 128;
+
+<* A struct's type, written by `add` from its members at compile time, kept on
+   the stack as long as the call that registers it. *>
+struct Description
+{
+	Type[MAX_DESCRIBED] types;
+	Field[MAX_DESCRIBED] fields;
+	ZString[MAX_DESCRIBED] members;
+	usz type_count, field_count, member_count;
+}
+
+fn Type* Description.type(&self, Type type)
+{
+	assert(self.type_count < MAX_DESCRIBED, "the struct has too much in it to describe");
+	self.types[self.type_count] = type;
+	return &self.types[self.type_count++];
+}
+
+<* `$Type`, and every type inside it, described. *>
+macro Type* Description.add(&self, $Type)
+{
+	$switch:
+		$case $Type::typeid == Entity::typeid:
+			return self.type({ .kind = Kind.ENTITY });
+		$case $Type::kind == TypeKind.BOOL:
+			return self.type({ .kind = Kind.BOOL });
+		$case $Type::kind == TypeKind.SIGNED_INT:
+			return self.type({ .kind = Kind.INT, .bits = $Type::size * 8 });
+		$case $Type::kind == TypeKind.UNSIGNED_INT:
+			return self.type({ .kind = Kind.UINT, .bits = $Type::size * 8 });
+		$case $Type::kind == TypeKind.FLOAT:
+			return self.type({ .kind = Kind.FLOAT, .bits = $Type::size * 8 });
+		$case $Type::kind == TypeKind.ARRAY:
+			Type* element = self.add($Typefrom($Type::inner));
+			return self.type({ .kind = Kind.ARRAY, .count = $Type::len, .element = element });
+		$case $Type::kind == TypeKind.ENUM:
+			assert(self.member_count + $Type::len <= MAX_DESCRIBED, "the struct has too much in it to describe");
+			usz first = self.member_count;
+			$foreach $name : $Type::names:
+				self.members[self.member_count++] = $name;
+			$endforeach
+			return self.type({ .kind = Kind.ENUM, .bits = $Type::size * 8, .signed_tag = $Type::inner.kind == TypeKind.SIGNED_INT,
+			                   .count = $Type::len, .members = &self.members[first] });
+		$case $Type::kind == TypeKind.STRUCT:
+			assert(self.field_count + $Type::members.len <= MAX_DESCRIBED, "the struct has too much in it to describe");
+			usz first = self.field_count;
+			self.field_count += $Type::members.len;
+			$foreach $index, $member : $Type::members:
+				self.fields[first + $index] = { $member.name, self.add($Typefrom($member.type)) };
+			$endforeach
+			return self.type({ .kind = Kind.STRUCT, .count = $Type::members.len, .fields = &self.fields[first] });
+		$default:
+			$error "a component holds plain data: bools, integers, floats, entities, enums, arrays and structs of them";
+	$endswitch
 }
 
 struct ComponentInfo
@@ -181,7 +266,7 @@ fn World? create()
 
 extern fn void World.destroy(self) @cname("fx_ecs_world_destroy");
 
-<* The id for a component type: the same name and schema again is the same id. *>
+<* The id for a component type: the same name and type again is the same id. *>
 fn Component? World.register(self, ComponentDesc desc)
 {
 	Component id;
@@ -189,10 +274,11 @@ fn Component? World.register(self, ComponentDesc desc)
 	return id;
 }
 
-<* `register`, with the size and alignment of `$Type` checked against the schema. *>
-macro Component? World.component(self, $Type, ZString name, ZString schema)
+<* The id for `$Type`, its type read from its members, its size and alignment checked against that. *>
+macro Component? World.component(self, $Type, ZString name)
 {
-	return self.register({ name, schema, $Type::size, $Type::alignment });
+	Description description;
+	return self.register({ name, description.add($Type), $Type::size, $Type::alignment });
 }
 
 extern fn Component World.find_raw(self, char* name, usz length) @cname("fx_ecs_find");

@@ -86,7 +86,7 @@ pub fn build(b: *std.Build) void {
     managed.addFileArg2(b.path("Data/UnitTests/World/zig_world.fxwd"), .{ .make_absolute = true });
     b.step("test-managed", "Run the C# layer's tests (.NET 10)").dependOn(&managed.step);
     // zig build test-aot: the same compiled ahead of time, as the engine is, with
-    // every schema from Fluxion.Ecs.Generators instead of reflection.
+    // every component type from Fluxion.Ecs.Generators.
     const publish = b.addSystemCommand(&.{ dotnet, "publish", "--configuration", "Release", "--use-current-runtime", "--property:PublishAot=true" });
     publish.addFileArg(b.path(test_dir ++ "Fluxion.Ecs.Tests/Fluxion.Ecs.Tests.csproj"));
     publish.addDirectoryArg2(shared.getEmittedBin().dirname(), .{ .prefix = "--property:FluxionEcsNativeDir=", .make_absolute = true });

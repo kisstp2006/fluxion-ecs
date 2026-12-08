@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSL-1.0
-// The C# layer against the C core: schemas made from struct fields, entities
+// The C# layer against the C core: types made from struct fields, entities
 // changing shape, queries on a scheduler and on none, switching off, a world
 // written down and read back, and a world the Zig library wrote, made again
 // from C# to the byte. Run with `zig build test-managed`.
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Fluxion.Ecs;
 
@@ -31,11 +32,10 @@ static class Program
     [Component] internal struct Marked;
 
 #pragma warning disable CS0649 // only their layout is looked at
-    // The same fields twice: once for the generator, once for reflection, which the JIT runs.
     internal enum Mood : ushort { Calm, Cross }
     [InlineArray(InlineLength)] internal struct Four { float _element; }
     const int InlineLength = 4;
-    [Component] internal unsafe struct RichGenerated
+    [Component] internal unsafe struct Rich
     {
         public Mood Mood;
         public fixed byte Code[3];
@@ -45,43 +45,62 @@ static class Program
         public Half Small;
         public Int128 Huge;
     }
-    unsafe struct RichReflected
-    {
-        public Mood Mood;
-        public fixed byte Code[3];
-        public Four Corners;
-        public Entity Target { get; set; }
-        public Position At;
-        public Half Small;
-        public Int128 Huge;
-    }
+    internal struct NotAComponent { public float X; }
     [Component(Name = "fluxion.Body", SnakeCaseFields = true)] internal struct Body { public float AngularVelocity; public int HP; public ushort HttpPort; public byte Layer2D; }
+    // Saved as the flat fields an older save wrote: one name renames, several spread a struct over them.
+    [Component] internal struct Placed { [SavedAs("x", "y")] public Vector2 Position; [SavedAs("angle")] public float Rotation; public Vector2 Scale; }
 #pragma warning restore CS0649
+
+    static readonly SchemaType F32 = SchemaType.Float(32);
+
+    static SchemaField Field(string name, SchemaType type) => new(name, type);
+
+    /// <summary>The fingerprint of a type registered by hand under a name of its own.</summary>
+    static ulong FingerprintOf(World world, string name, SchemaType type) => world.InfoOf(world.Register(name, type)).Fingerprint;
 
     static void Generated()
     {
-        const string RichSchema = "struct{Mood:enum(u16){Calm,Cross},Code:[3]u8,Corners:[4]f32,Target:entity,At:struct{X:f32,Y:f32},Small:f16,Huge:i128}";
-        Check(ComponentSchemas.TryGet<RichGenerated>(out var richName, out var richSchema) && richName == "Program.RichGenerated" && richSchema == RichSchema,
-              "the generator's schema: an enum, a fixed buffer, an inline array, an auto-property, a struct inside");
-        Check(ComponentSchemas.TryGet<Body>(out var bodyName, out var bodySchema) && bodyName == "fluxion.Body"
-              && bodySchema == "struct{angular_velocity:f32,hp:i32,http_port:u16,layer2_d:u8}", "snake case for a save other languages wrote");
-        Check(!ComponentSchemas.TryGet<RichReflected>(out _, out _), "nothing generated without [Component]");
-        if (!RuntimeFeature.IsDynamicCodeSupported) return;
         using var world = new World();
-        Check(world.InfoOf(world.Id<RichReflected>()).Fingerprint == world.InfoOf(world.Id<RichGenerated>()).Fingerprint,
-              "reflection makes the schema the generator made");
+        var rich = SchemaType.Struct(
+            Field("Mood", SchemaType.Enum(16, false, "Calm", "Cross")), Field("Code", SchemaType.Array(3, SchemaType.UInt(8))),
+            Field("Corners", SchemaType.Array(4, F32)), Field("Target", SchemaType.Entity),
+            Field("At", SchemaType.Struct(Field("X", F32), Field("Y", F32))), Field("Small", SchemaType.Float(16)),
+            Field("Huge", SchemaType.Int(128)));
+        Check(ComponentSchemas.TryGet<Rich>(out var richName, out _) && richName == "Program.Rich"
+              && world.InfoOf(world.Id<Rich>()).Fingerprint == FingerprintOf(world, "Hand.Rich", rich),
+              "the generator's type: an enum, a fixed buffer, an inline array, an auto-property, a struct inside");
+
+        Check(ComponentSchemas.TryGet<Body>(out var bodyName, out var body) && bodyName == "fluxion.Body"
+              && string.Join(",", body.Fields.Select(field => field.Name)) == "angular_velocity,hp,http_port,layer2_d",
+              "snake case for a save other languages wrote");
+
+        var placed = SchemaType.Struct(Field("x", F32), Field("y", F32), Field("angle", F32),
+                                       Field("Scale", SchemaType.Struct(Field("X", F32), Field("Y", F32))));
+        var placedInfo = world.InfoOf(world.Id<Placed>());
+        Check(placedInfo.Size == Unsafe.SizeOf<Placed>() && placedInfo.Fingerprint == FingerprintOf(world, "Hand.Placed", placed),
+              "[SavedAs] saves a Vector2 as the old x and y");
+
+        Check(!ComponentSchemas.TryGet<NotAComponent>(out _, out _), "nothing generated without [Component]");
+        try { world.Id<NotAComponent>(); Check(false, "a struct not marked is refused"); }
+        catch (InvalidOperationException) { Check(true, "a struct not marked is refused"); }
     }
 
     static void Schemas()
     {
         using var world = new World();
-        Check(World.AbiVersion == 1 && Unsafe.SizeOf<Entity>() == 8, "the ABI");
+        Check(World.AbiVersion == 2 && Unsafe.SizeOf<Entity>() == 8, "the ABI");
         var info = world.InfoOf(world.Id<Health>());
         Check(info.Name == "Program.Health" && info.Size == 4 && info.Alignment == 2 && !info.Disabled, "a type's name and layout");
         Check(world.Id<Health>() == world.Id<Health>() && world.Find("Program.Health") == world.Id<Health>(), "the same id again");
         Check(world.Find("Nothing") is null, "a name never given");
-        Check(Fails(() => world.Register("Program.Health", "struct{x:f32}")) == EcsStatus.InvalidArgument, "a name with another schema");
-        Check(Fails(() => world.Register("Bad", "struct{x:f32}", size: 12)) == EcsStatus.InvalidArgument, "a size that is not the schema's");
+        var oneFloat = SchemaType.Struct(Field("x", F32));
+        Check(Fails(() => world.Register("Program.Health", oneFloat)) == EcsStatus.InvalidArgument, "a name with another type");
+        Check(Fails(() => world.Register("Bad", oneFloat, size: 12)) == EcsStatus.InvalidArgument, "a size that is not the type's");
+        Check(Fails(() => world.Register("Bad", SchemaType.Struct(Field("x", F32), Field("x", F32)))) == EcsStatus.InvalidArgument,
+              "a field named twice");
+        Check(Fails(() => world.Register("Bad", SchemaType.Struct(Field("not a name", F32)))) == EcsStatus.InvalidArgument,
+              "a field name a save cannot hold");
+        Check(Fails(() => world.Register("Bad", SchemaType.Float(24))) == EcsStatus.InvalidArgument, "a float of no width");
         Check(world.InfoOf(world.Id<Owner>()).Size == 16, "an entity in a component");
         Check(world.InfoOf(world.Id<Marked>()).Size == 0, "a tag is no bytes");
     }

@@ -126,9 +126,9 @@ typedef struct parts {
     fx_ecs_component position, velocity, health, escorting, mass, colour, team, tags[MAX_TAGS];
 } parts;
 
-static fx_ecs_component reg(fx_ecs_world *w, const char *name, const char *schema, size_t size) {
+static fx_ecs_component reg(fx_ecs_world *w, const char *name, const fx_ecs_type *type, size_t size) {
     fx_ecs_component id;
-    TRY(fx_ecs_register(w, &(fx_ecs_component_desc){name, schema, size, 0}, &id));
+    TRY(fx_ecs_register(w, &(fx_ecs_component_desc){name, type, size, 0}, &id));
     return id;
 }
 
@@ -139,20 +139,20 @@ static parts open_world(int kind, int tags) {
     parts p;
     memset(&p, 0xFF, sizeof p);
     TRY(fx_ecs_world_create(&p.w));
-    p.position = reg(p.w, "Position", "struct{x:f32,y:f32}", sizeof(Position));
-    p.velocity = reg(p.w, "Velocity", "struct{x:f32,y:f32}", sizeof(Velocity));
+    p.position = reg(p.w, "Position", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Position));
+    p.velocity = reg(p.w, "Velocity", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Velocity));
     if (kind == FIVE) {
-        p.mass = reg(p.w, "Mass", "struct{kilograms:f32}", sizeof(Mass));
-        p.colour = reg(p.w, "Colour", "struct{rgba:u32}", sizeof(Colour));
-        p.team = reg(p.w, "Team", "struct{index:u8}", sizeof(Team));
+        p.mass = reg(p.w, "Mass", FX_ECS_STRUCT({"kilograms", FX_ECS_F32}), sizeof(Mass));
+        p.colour = reg(p.w, "Colour", FX_ECS_STRUCT({"rgba", FX_ECS_U32}), sizeof(Colour));
+        p.team = reg(p.w, "Team", FX_ECS_STRUCT({"index", FX_ECS_U8}), sizeof(Team));
     }
     /* add-remove puts a Health on every entity of TWO and FIVE. */
-    if (kind != TAGGED) p.health = reg(p.w, "Health", "struct{points:u16,regenerating:bool}", sizeof(Health));
-    if (kind == THREE_SHAPES) p.escorting = reg(p.w, "Escorting", "struct{leader:entity}", sizeof(Escorting));
+    if (kind != TAGGED) p.health = reg(p.w, "Health", FX_ECS_STRUCT({"points", FX_ECS_U16}, {"regenerating", FX_ECS_BOOL}), sizeof(Health));
+    if (kind == THREE_SHAPES) p.escorting = reg(p.w, "Escorting", FX_ECS_STRUCT({"leader", FX_ECS_ENTITY}), sizeof(Escorting));
     for (int t = 0; kind == TAGGED && t < tags; t++) {
         char name[16];
         snprintf(name, sizeof name, "Tag%d", t);
-        p.tags[t] = reg(p.w, name, "struct{mark:u8}", sizeof(Tag));
+        p.tags[t] = reg(p.w, name, FX_ECS_STRUCT({"mark", FX_ECS_U8}), sizeof(Tag));
     }
     return p;
 }
@@ -341,10 +341,10 @@ static void decode_setup(context *c) {
     fx_ecs_world *w;
     TRY(fx_ecs_world_create(&w));
     c->loaded.w = w;
-    reg(w, "Position", "struct{x:f32,y:f32}", sizeof(Position));
-    reg(w, "Velocity", "struct{x:f32,y:f32}", sizeof(Velocity));
-    reg(w, "Health", "struct{points:u16,regenerating:bool}", sizeof(Health));
-    reg(w, "Escorting", "struct{leader:entity}", sizeof(Escorting));
+    reg(w, "Position", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Position));
+    reg(w, "Velocity", FX_ECS_STRUCT({"x", FX_ECS_F32}, {"y", FX_ECS_F32}), sizeof(Velocity));
+    reg(w, "Health", FX_ECS_STRUCT({"points", FX_ECS_U16}, {"regenerating", FX_ECS_BOOL}), sizeof(Health));
+    reg(w, "Escorting", FX_ECS_STRUCT({"leader", FX_ECS_ENTITY}), sizeof(Escorting));
 }
 
 static void decode_run(context *c) {

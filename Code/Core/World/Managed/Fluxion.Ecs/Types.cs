@@ -12,14 +12,14 @@ public enum EcsStatus
     TooManyComponents = 2,
     /// <summary>The entity is not alive.</summary>
     NoSuchEntity = 3,
-    /// <summary>A schema that does not parse or describes what a component may not be, a size that is not the
-    /// schema's, a component the world never gave, the same component twice in one set.</summary>
+    /// <summary>A type that describes what a component may not be, a size that is not the type's, a component the
+    /// world never gave, the same component twice in one set.</summary>
     InvalidArgument = 4,
     /// <summary>The bytes are not a saved world.</summary>
     NotAWorld = 5,
     /// <summary>A save of a version this build cannot read.</summary>
     UnsupportedVersion = 6,
-    /// <summary>A component of this name has a different schema here than in the save.</summary>
+    /// <summary>A component of this name has a different type here than in the save.</summary>
     ComponentChanged = 7,
     /// <summary>The save has a component this world has not registered.</summary>
     UnknownComponent = 8,
@@ -36,7 +36,7 @@ public sealed class EcsException(EcsStatus status) : Exception(status switch
     EcsStatus.InvalidArgument => "invalid argument",
     EcsStatus.NotAWorld => "not a saved world",
     EcsStatus.UnsupportedVersion => "a save of a version this build cannot read",
-    EcsStatus.ComponentChanged => "a component's schema is not the one it was saved with",
+    EcsStatus.ComponentChanged => "a component's type is not the one it was saved with",
     EcsStatus.UnknownComponent => "the save has a component this world does not know",
     EcsStatus.Corrupt => "the save is corrupt",
     _ => $"fluxion_ecs status {(int)status}",
@@ -70,7 +70,7 @@ public readonly record struct Entity(ulong Value)
 
 /// <summary>What an entity switched off has on it, for every query to pass over. <see cref="Itself"/> says it
 /// was switched off itself rather than for being part of something switched off.</summary>
-[Component(Name = "World.Inactive", Schema = "struct{itself:bool}")]
+[Component(Name = "World.Inactive", SnakeCaseFields = true)]
 public struct Inactive
 {
     /// <summary>Switched off itself.</summary>
@@ -83,42 +83,55 @@ public readonly record struct ComponentInfo(string Name, ulong Fingerprint, int 
 /// <summary>How much a world holds.</summary>
 public readonly record struct WorldStats(long Entities, long Archetypes, long Components, long ColumnBytes);
 
-/// <summary>Names a component type, or gives its schema outright, instead of what <see cref="World"/> makes of the
-/// struct: the full type name, and a schema from its fields in order.</summary>
+/// <summary>Makes a struct a component: Fluxion.Ecs.Generators describes it from its fields at compile time, its
+/// name the full type name unless <see cref="Name"/> gives one.</summary>
 [AttributeUsage(AttributeTargets.Struct)]
 public sealed class ComponentAttribute : Attribute
 {
     /// <summary>What a save is keyed on: unique in the program, stable across runs.</summary>
     public string? Name { get; init; }
 
-    /// <summary>The schema in Fluxion Data's grammar, with <c>entity</c>.</summary>
-    public string? Schema { get; init; }
-
-    /// <summary>Fields named in the schema as <c>angular_velocity</c> for <c>AngularVelocity</c>: C# names over a save
-    /// that other languages wrote.</summary>
+    /// <summary>Fields saved as <c>angular_velocity</c> for <c>AngularVelocity</c>: C# names over a save that other
+    /// languages wrote.</summary>
     public bool SnakeCaseFields { get; init; }
 }
 
-/// <summary>Where Fluxion.Ecs.Generators hands over each [Component]'s name and schema, worked out at compile time,
+/// <summary>
+/// The names a field is saved under. One name renames the field. Several flatten a field whose type is a struct of
+/// that many fields of one type into those fields, as a save other languages wrote lays them out:
+/// <code>
+/// [SavedAs("x", "y")] public Vector2 Position;   // saved as x:f32, y:f32
+/// </code>
+/// </summary>
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
+public sealed class SavedAsAttribute(params string[] names) : Attribute
+{
+    /// <summary>The saved names, in order.</summary>
+    public IReadOnlyList<string> Names { get; } = names;
+}
+
+/// <summary>Where Fluxion.Ecs.Generators hands over each [Component]'s name and type, worked out at compile time,
 /// before the program's first line runs.</summary>
 public static class ComponentSchemas
 {
-    public static void Add<T>(string name, string schema) where T : unmanaged
+    /// <summary>The name and type of <typeparamref name="T"/>; the generator calls this.</summary>
+    public static void Add<T>(string name, SchemaType type) where T : unmanaged
     {
         Registered<T>.Name = name;
-        Registered<T>.Schema = schema;
+        Registered<T>.Type = type;
     }
 
     /// <summary>What the generator gave for <typeparamref name="T"/>, if it gave anything.</summary>
-    public static bool TryGet<T>(out string name, out string schema) where T : unmanaged
+    public static bool TryGet<T>(out string name, out SchemaType type) where T : unmanaged
     {
         name = Registered<T>.Name!;
-        schema = Registered<T>.Schema!;
-        return Registered<T>.Schema != null;
+        type = Registered<T>.Type!;
+        return Registered<T>.Type != null;
     }
 
-    internal static class Registered<T> where T : unmanaged
+    private static class Registered<T> where T : unmanaged
     {
-        internal static string? Name, Schema;
+        internal static string? Name;
+        internal static SchemaType? Type;
     }
 }
