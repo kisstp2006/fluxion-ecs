@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../Code/Core/World/Managed/Fluxion.Ecs/Fluxion.Ecs.csproj" />
+    <ProjectReference Include="../../../../Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
   </ItemGroup>
 </Project>

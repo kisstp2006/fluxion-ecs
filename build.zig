@@ -85,6 +85,17 @@ pub fn build(b: *std.Build) void {
     managed.addArg("--");
     managed.addFileArg2(b.path("Data/UnitTests/World/zig_world.fxwd"), .{ .make_absolute = true });
     b.step("test-managed", "Run the C# layer's tests (.NET 10)").dependOn(&managed.step);
+    // zig build test-aot: the same compiled ahead of time, as the engine is, with
+    // every schema from Fluxion.Ecs.Generators instead of reflection.
+    const publish = b.addSystemCommand(&.{ dotnet, "publish", "--configuration", "Release", "--use-current-runtime", "--property:PublishAot=true" });
+    publish.addFileArg(b.path(test_dir ++ "Fluxion.Ecs.Tests/Fluxion.Ecs.Tests.csproj"));
+    publish.addDirectoryArg2(shared.getEmittedBin().dirname(), .{ .prefix = "--property:FluxionEcsNativeDir=", .make_absolute = true });
+    const published = publish.addOutputDirectoryArg2("aot", .{ .prefix = "--output=", .make_absolute = true });
+    const run_aot = std.Build.Step.Run.create(b, "run the C# tests ahead of time");
+    run_aot.addFileArg(published.path(b, if (target.result.os.tag == .windows) "Fluxion.Ecs.Tests.exe" else "Fluxion.Ecs.Tests"));
+    run_aot.addFileArg(b.path("Data/UnitTests/World/zig_world.fxwd"));
+    run_aot.has_side_effects = true;
+    b.step("test-aot", "Run the C# layer's tests compiled ahead of time (NativeAOT)").dependOn(&run_aot.step);
 }
 
 /// The headers the core and everything over it include: its own, Fluxion

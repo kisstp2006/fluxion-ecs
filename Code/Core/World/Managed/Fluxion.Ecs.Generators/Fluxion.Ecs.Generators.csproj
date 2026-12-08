@@ -1,0 +1,21 @@
+<!-- A compiler plug-in, never published: what a publish of a program asks of it (ahead of time, one runtime) is not for it. -->
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="PublishAot;RuntimeIdentifier;SelfContained">
+  <PropertyGroup>
+    <!-- A Roslyn source generator runs inside the compiler, which loads netstandard2.0. -->
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PublishAot>false</PublishAot>
+    <RuntimeIdentifier></RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <!-- One rule, no releases to track. -->
+    <NoWarn>$(NoWarn);RS2008</NoWarn>
+    <Description>Writes the schema of every [Component] struct at compile time, so a world needs no reflection and runs compiled ahead of time.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

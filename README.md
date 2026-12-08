@@ -88,7 +88,16 @@ those stops being true the moment a component holds a pointer.
 
 The C# layer writes the schema itself, from the struct's fields in order
 (`[Component(Name = ..., Schema = ...)]` says otherwise); a struct with no
-fields is a tag, in no bytes.
+fields is a tag, in no bytes. A struct marked `[Component]` has its name and
+schema written at compile time by `Fluxion.Ecs.Generators`, so it needs no
+reflection and works compiled ahead of time (NativeAOT), where a component must
+be marked. `SnakeCaseFields = true` names `AngularVelocity` as
+`angular_velocity`, for saves other languages wrote.
+
+```xml
+<ProjectReference Include=".../Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj"
+                  OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+```
 
 ## On every core, and on none
 
@@ -184,7 +193,7 @@ once.
 
 | Folder | What is in it |
 | --- | --- |
-| `Code/Core/World/` | The C header (`fluxion_ecs.h`), the C3 module (`C3/`) and the C# layer (`Managed/Fluxion.Ecs/`). |
+| `Code/Core/World/` | The C header (`fluxion_ecs.h`), the C3 module (`C3/`), the C# layer (`Managed/Fluxion.Ecs/`) and its schema generator (`Managed/Fluxion.Ecs.Generators/`). |
 | `Code/Core/World/Implementation/` | The core: schemas, the world and its tables, entities, queries, saving. |
 | `UnitTests/CoreTest/World/` | The C tests, the C3 and the C# tests. |
 | `Data/UnitTests/World/` | A world the Zig library saved, read and rebuilt by the tests. |
@@ -198,6 +207,7 @@ zig build native                  # fluxion_ecs (shared) and fluxion_ecs_static
 zig build native -Dtarget=wasm32-freestanding
 zig build test-c3 -Dc3c=<c3c>     # the C3 module
 zig build test-managed            # the C# layer (.NET 10)
+zig build test-aot                # the same, compiled ahead of time
 zig build bench [-- --out ecs.json]
 ```
 

@@ -93,4 +93,32 @@ public sealed class ComponentAttribute : Attribute
 
     /// <summary>The schema in Fluxion Data's grammar, with <c>entity</c>.</summary>
     public string? Schema { get; init; }
+
+    /// <summary>Fields named in the schema as <c>angular_velocity</c> for <c>AngularVelocity</c>: C# names over a save
+    /// that other languages wrote.</summary>
+    public bool SnakeCaseFields { get; init; }
+}
+
+/// <summary>Where Fluxion.Ecs.Generators hands over each [Component]'s name and schema, worked out at compile time,
+/// before the program's first line runs.</summary>
+public static class ComponentSchemas
+{
+    public static void Add<T>(string name, string schema) where T : unmanaged
+    {
+        Registered<T>.Name = name;
+        Registered<T>.Schema = schema;
+    }
+
+    /// <summary>What the generator gave for <typeparamref name="T"/>, if it gave anything.</summary>
+    public static bool TryGet<T>(out string name, out string schema) where T : unmanaged
+    {
+        name = Registered<T>.Name!;
+        schema = Registered<T>.Schema!;
+        return Registered<T>.Schema != null;
+    }
+
+    internal static class Registered<T> where T : unmanaged
+    {
+        internal static string? Name, Schema;
+    }
 }

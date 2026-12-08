@@ -23,11 +23,54 @@ static class Program
         return EcsStatus.Ok;
     }
 
-    struct Position(float x, float y) { public float X = x, Y = y; }
-    struct Velocity(float x, float y) { public float X = x, Y = y; }
-    struct Health(ushort points, bool regenerating = false) { public ushort Points = points; public bool Regenerating = regenerating; }
-    struct Owner(Entity entity, uint since) { public Entity Entity = entity; public uint Since = since; }
-    struct Marked;
+    // [Component] with nothing given: the name and the schema are Fluxion.Ecs.Generators', made at compile time.
+    [Component] internal struct Position(float x, float y) { public float X = x, Y = y; }
+    [Component] internal struct Velocity(float x, float y) { public float X = x, Y = y; }
+    [Component] internal struct Health(ushort points, bool regenerating = false) { public ushort Points = points; public bool Regenerating = regenerating; }
+    [Component] internal struct Owner(Entity entity, uint since) { public Entity Entity = entity; public uint Since = since; }
+    [Component] internal struct Marked;
+
+#pragma warning disable CS0649 // only their layout is looked at
+    // The same fields twice: once for the generator, once for reflection, which the JIT runs.
+    internal enum Mood : ushort { Calm, Cross }
+    [InlineArray(InlineLength)] internal struct Four { float _element; }
+    const int InlineLength = 4;
+    [Component] internal unsafe struct RichGenerated
+    {
+        public Mood Mood;
+        public fixed byte Code[3];
+        public Four Corners;
+        public Entity Target { get; set; }
+        public Position At;
+        public Half Small;
+        public Int128 Huge;
+    }
+    unsafe struct RichReflected
+    {
+        public Mood Mood;
+        public fixed byte Code[3];
+        public Four Corners;
+        public Entity Target { get; set; }
+        public Position At;
+        public Half Small;
+        public Int128 Huge;
+    }
+    [Component(Name = "fluxion.Body", SnakeCaseFields = true)] internal struct Body { public float AngularVelocity; public int HP; public ushort HttpPort; public byte Layer2D; }
+#pragma warning restore CS0649
+
+    static void Generated()
+    {
+        const string RichSchema = "struct{Mood:enum(u16){Calm,Cross},Code:[3]u8,Corners:[4]f32,Target:entity,At:struct{X:f32,Y:f32},Small:f16,Huge:i128}";
+        Check(ComponentSchemas.TryGet<RichGenerated>(out var richName, out var richSchema) && richName == "Program.RichGenerated" && richSchema == RichSchema,
+              "the generator's schema: an enum, a fixed buffer, an inline array, an auto-property, a struct inside");
+        Check(ComponentSchemas.TryGet<Body>(out var bodyName, out var bodySchema) && bodyName == "fluxion.Body"
+              && bodySchema == "struct{angular_velocity:f32,hp:i32,http_port:u16,layer2_d:u8}", "snake case for a save other languages wrote");
+        Check(!ComponentSchemas.TryGet<RichReflected>(out _, out _), "nothing generated without [Component]");
+        if (!RuntimeFeature.IsDynamicCodeSupported) return;
+        using var world = new World();
+        Check(world.InfoOf(world.Id<RichReflected>()).Fingerprint == world.InfoOf(world.Id<RichGenerated>()).Fingerprint,
+              "reflection makes the schema the generator made");
+    }
 
     static void Schemas()
     {
@@ -207,15 +250,15 @@ static class Program
     }
 
     // The Zig library's fixture: the same types, named as Zig named them, the schema made from the fields.
-    enum Colour : byte { red, green, blue }
-    [Component(Name = "fixture.Position")] struct ZPosition { public float x, y; }
-    [Component(Name = "fixture.Velocity")] struct ZVelocity { public float x, y; }
-    [Component(Name = "fixture.Health")] struct ZHealth { public ushort points; public bool regenerating; }
-    [Component(Name = "fixture.Escorting")] struct ZEscorting { public Entity leader; }
-    [Component(Name = "fixture.Marker")] struct ZMarker;
-    struct Pair { public uint a; public short b; }
+    internal enum Colour : byte { red, green, blue }
+    [Component(Name = "fixture.Position")] internal struct ZPosition { public float x, y; }
+    [Component(Name = "fixture.Velocity")] internal struct ZVelocity { public float x, y; }
+    [Component(Name = "fixture.Health")] internal struct ZHealth { public ushort points; public bool regenerating; }
+    [Component(Name = "fixture.Escorting")] internal struct ZEscorting { public Entity leader; }
+    [Component(Name = "fixture.Marker")] internal struct ZMarker;
+    internal struct Pair { public uint a; public short b; }
     [Component(Name = "fixture.Look")]
-    unsafe struct ZLook { public Colour tint; public fixed float scale[3]; public int layer; public ulong wide; public sbyte tiny; public Pair pair; }
+    internal unsafe struct ZLook { public Colour tint; public fixed float scale[3]; public int layer; public ulong wide; public sbyte tiny; public Pair pair; }
 
     static unsafe void TheZigLibrarysWorld(string path)
     {
@@ -266,6 +309,7 @@ static class Program
 
     static int Main(string[] args)
     {
+        Generated();
         Schemas();
         Entities();
         Many();

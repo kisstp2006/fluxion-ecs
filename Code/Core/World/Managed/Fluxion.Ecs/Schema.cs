@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSL-1.0
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -17,21 +18,32 @@ internal static class ComponentType<T> where T : unmanaged
 
     static ComponentType()
     {
+        if (ComponentSchemas.TryGet<T>(out Name, out Schema))
+        {
+            IsTag = Schema == "struct{}";
+            return;
+        }
+        if (!RuntimeFeature.IsDynamicCodeSupported)
+            throw new NotSupportedException($"{typeof(T)} needs [Component] to be a component of a program compiled ahead of time, " +
+                                            "where Fluxion.Ecs.Generators writes its schema");
         var given = typeof(T).GetCustomAttribute<ComponentAttribute>();
         Name = given?.Name ?? typeof(T).FullName!.Replace('+', '.');
-        Schema = given?.Schema ?? Schemas.Of(typeof(T));
+        Schema = given?.Schema ?? Schemas.Of(typeof(T), given?.SnakeCaseFields ?? false);
         IsTag = Schema == "struct{}";
     }
 }
 
 /// <summary>Fluxion Data's description of a struct, laid out as C lays it out, which is how C# lays out a
-/// sequential struct of these fields.</summary>
+/// sequential struct of these fields. Reflection, for a program run on the JIT; one compiled ahead of time gets the
+/// same text from Fluxion.Ecs.Generators.</summary>
 internal static class Schemas
 {
-    internal static string Of(Type type)
+    private const int MaxDepth = 32;
+
+    internal static string Of(Type type, bool snakeCase = false)
     {
         var text = new StringBuilder();
-        Write(text, type, 0);
+        Write(text, type, snakeCase, 0);
         return text.ToString();
     }
 
@@ -43,9 +55,9 @@ internal static class Schemas
         [typeof(Entity)] = "entity",
     };
 
-    private static void Write(StringBuilder text, Type type, int depth)
+    private static void Write(StringBuilder text, Type type, bool snakeCase, int depth)
     {
-        if (depth > 32) throw new NotSupportedException($"{type} nests too deeply to be a component");
+        if (depth > MaxDepth) throw new NotSupportedException($"{type} nests too deeply to be a component");
         if (Scalars.TryGetValue(type, out var scalar))
         {
             text.Append(scalar);
@@ -65,7 +77,7 @@ internal static class Schemas
         if (type.GetCustomAttribute<InlineArrayAttribute>() is { } inline)
         {
             text.Append('[').Append(inline.Length).Append(']');
-            Write(text, Fields(type)[0].FieldType, depth + 1);
+            Write(text, Fields(type)[0].FieldType, snakeCase, depth + 1);
             return;
         }
         if (!type.IsValueType || type.IsPrimitive || type.IsPointer || type.StructLayoutAttribute?.Value == LayoutKind.Explicit)
@@ -78,18 +90,38 @@ internal static class Schemas
             first = false;
             // An auto-property's field is named for the property.
             var name = field.Name.StartsWith('<') ? field.Name[1..field.Name.IndexOf('>')] : field.Name;
-            text.Append(name).Append(':');
+            text.Append(snakeCase ? SnakeCase(name) : name).Append(':');
             if (field.GetCustomAttribute<FixedBufferAttribute>() is { } buffer)
             {
                 text.Append('[').Append(buffer.Length).Append(']');
-                Write(text, buffer.ElementType, depth + 1);
+                Write(text, buffer.ElementType, snakeCase, depth + 1);
             }
-            else Write(text, field.FieldType, depth + 1);
+            else Write(text, field.FieldType, snakeCase, depth + 1);
         }
         text.Append('}');
     }
 
     /// <summary>The instance fields in the order they are declared, which is the order they are laid out in.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Runs on the JIT only: compiled ahead of time, a component's schema is generated.")]
     private static FieldInfo[] Fields(Type type) =>
         type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.MetadataToken).ToArray();
+
+    /// <summary><c>AngularVelocity</c> as <c>angular_velocity</c>, as Fluxion.Ecs.Generators writes it.</summary>
+    internal static string SnakeCase(string name)
+    {
+        var text = new StringBuilder(name.Length + 4);
+        for (var index = 0; index < name.Length; index++)
+        {
+            var letter = name[index];
+            if (char.IsUpper(letter))
+            {
+                var afterLower = index > 0 && (char.IsLower(name[index - 1]) || char.IsDigit(name[index - 1]));
+                var endsAcronym = index > 0 && char.IsUpper(name[index - 1]) && index + 1 < name.Length && char.IsLower(name[index + 1]);
+                if (afterLower || endsAcronym) text.Append('_');
+                text.Append(char.ToLowerInvariant(letter));
+            }
+            else text.Append(letter);
+        }
+        return text.ToString();
+    }
 }
