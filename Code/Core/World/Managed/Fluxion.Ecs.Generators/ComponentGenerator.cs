@@ -97,7 +97,7 @@ public sealed class ComponentGenerator : IIncrementalGenerator
         var first = true;
         foreach (var field in Fields(named))
         {
-            var fieldName = field.AssociatedSymbol?.Name ?? field.Name;
+            var fieldName = NameOf(field);
             var savedAs = SavedAs(field);
             if (savedAs is { Count: > 1 })
             {
@@ -125,7 +125,7 @@ public sealed class ComponentGenerator : IIncrementalGenerator
     /// the saved names.</summary>
     private static string? WriteFlattened(StringBuilder code, IFieldSymbol field, IReadOnlyList<string> names, ref bool first)
     {
-        var fieldName = field.AssociatedSymbol?.Name ?? field.Name;
+        var fieldName = NameOf(field);
         if (field.Type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } parts || Scalar(field.Type) != null)
             return $"[SavedAs] with {names.Count} names on {fieldName} needs a struct of {names.Count} fields of one type";
         var inner = Fields(parts).ToList();
@@ -139,6 +139,14 @@ public sealed class ComponentGenerator : IIncrementalGenerator
             code.Append("new ").Append(SchemaField).Append('(').Append(SymbolDisplay.FormatLiteral(name, quote: true)).Append(", ").Append(scalar).Append(')');
         }
         return null;
+    }
+
+    /// <summary>A field's name in code: an auto-property's, also a record struct's, for its hidden field.</summary>
+    private static string NameOf(IFieldSymbol field)
+    {
+        if (field.AssociatedSymbol is { } property) return property.Name;
+        const string Hidden = ">k__BackingField";
+        return field.Name.StartsWith("<") && field.Name.EndsWith(Hidden) ? field.Name.Substring(1, field.Name.Length - 1 - Hidden.Length) : field.Name;
     }
 
     /// <summary>The names [SavedAs] gives a field, on the field or on the property it is the field of.</summary>
