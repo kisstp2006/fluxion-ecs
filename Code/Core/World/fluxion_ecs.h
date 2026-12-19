@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * Fluxion ECS - the world, and everything in it.
  *

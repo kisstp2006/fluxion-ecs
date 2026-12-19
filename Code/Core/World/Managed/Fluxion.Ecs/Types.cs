@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Ecs;
 
 /// <summary>What a call into the C core reports. The numbers are the C ABI's.</summary>

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* What the parts of the core share: the world, its tables, its registry. */
 #ifndef FLUXION_ECS_INTERNAL_H
 #define FLUXION_ECS_INTERNAL_H

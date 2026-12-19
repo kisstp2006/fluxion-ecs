@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The world as a whole, through the C API: entities changing shape, queries
  * over them, the same work on every core and on none, a world written down
  * and read back, and a world the Zig library wrote read byte for byte. */

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Every struct marked [Component] gets its name and its type written at
 // compile time, as code that builds a Fluxion.Ecs.SchemaType, and handed to
 // the world by a module initializer: no reflection when the program runs, so

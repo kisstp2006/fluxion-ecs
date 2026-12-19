@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A component's type compiled: the C layout, the steps that write and read one
  * value, and Fluxion Data's description of it, `entity` spelled out, which the
  * fingerprint is the XXH64 of. */

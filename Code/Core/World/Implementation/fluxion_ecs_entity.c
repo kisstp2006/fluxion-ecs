@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* Entities: made, moved between tables as their components come and go,
  * switched on and off, and taken out. */
 #include "fluxion_ecs_internal.h"

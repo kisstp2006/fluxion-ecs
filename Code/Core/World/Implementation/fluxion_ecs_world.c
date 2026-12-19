@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The world: its registry of component types and its tables. */
 #include "fluxion_ecs_internal.h"
 

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* Everything with a set of components, a table at a time; and the same split
  * into pieces for a scheduler. */
 #include "fluxion_ecs_internal.h"

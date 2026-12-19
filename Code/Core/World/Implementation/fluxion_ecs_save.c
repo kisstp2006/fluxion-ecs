@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A world written down and read back: the Zig library's format, byte for
  * byte, a column at a time where the values allow it. */
 #include "fluxion_ecs_internal.h"

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 <*
  Fluxion ECS for C3: the world and everything in it, through its C core
  (../fluxion_ecs.h). Link the static library (`zig build native` ->

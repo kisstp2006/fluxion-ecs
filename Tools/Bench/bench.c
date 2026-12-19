@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSL-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The world, timed: making entities, walking them with a query, moving them
  * between archetypes, and writing the world down and reading it back.
  *

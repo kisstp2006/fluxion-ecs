@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The C# layer against the C core: types made from struct fields, entities
 // changing shape, queries on a scheduler and on none, switching off, a world
 // written down and read back, and a world the Zig library wrote, made again

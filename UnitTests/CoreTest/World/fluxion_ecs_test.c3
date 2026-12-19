@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The C3 module against the C core: layouts, entities changing shape,
 // queries on a scheduler and on none, switching off, and a world written
 // down and read back. Run with `zig build test-c3 -Dc3c=<path to c3c>`.
