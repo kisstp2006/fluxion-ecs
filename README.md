@@ -248,6 +248,10 @@ zig build test-aot                # the same, compiled ahead of time
 zig build bench [-- --out ecs.json]
 ```
 
+On an x86-64 computer it is built for processors with AVX2 and FMA (x86-64-v3),
+whichever computer that is. `-Dcpu=` names another, `-Dcpu=native` its own; with
+`-Dtarget=` alone it is the plainest of that kind.
+
 The format's rules ([Fluxion Data](https://github.com/kisstp2006/fluxion-data))
 and the scheduler ([Fluxion Jobs](https://github.com/kisstp2006/fluxion-jobs))
 are compiled into the library: one library to link.
